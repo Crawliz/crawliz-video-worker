@@ -85,6 +85,9 @@ def render_reel(spec, out_mp4, out_cover, seed=0, log=print, voice_files=None):
     wav = os.path.join(tmp, "music.wav")
     mus = make_music(dur, wav, bpm=bpm, seed=seed)
     voiced = [(i, f) for i, f in enumerate(voice_files or []) if f]
+    # storage takes files up to 50 MB: long videos get a bitrate ceiling so they land around 44 MB (short ones are untouched)
+    kbps = int((44 * 8 * 1024) / max(dur, 1) - 170)
+    cap = ["-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k"] if kbps < 6000 else []
     if voiced:
         # each line starts with its scene (plus a short lead-in); music ducked well under the voice
         lead = float(meta.get("voiceLead", 0.35)); starts = meta["starts"]
@@ -96,11 +99,11 @@ def render_reel(spec, out_mp4, out_cover, seed=0, log=print, voice_files=None):
         graph = ";".join(parts) + f";{vmix}amix=inputs={len(voiced)}:normalize=0,volume=1.0[vo];" \
                 f"[1:a]volume=0.16[mu];[vo][mu]amix=inputs=2:normalize=0:duration=longest,loudnorm=I=-14:TP=-1.5:LRA=11[a]"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", graph, "-map", "0:v", "-map", "[a]", "-t", f"{dur:.3f}",
-                        "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "19", *cap, "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", out_mp4], check=True)
     else:
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", silent, "-i", wav, "-map", "0:v", "-map", "1:a", "-t", f"{dur:.3f}",
-                        "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "19", *cap, "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
                         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", out_mp4], check=True)
     return {"duration": dur, "scenes": meta["scenes"], "music": f"Crawliz original ({mus['key']} major, {bpm} BPM)", "engine": "motion-v2",
             "voice": bool(voiced), "aspect": spec.get("aspect") or "9:16"}
