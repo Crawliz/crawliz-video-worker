@@ -226,6 +226,10 @@ def do_job(r):
         if not spec or not spec.get("slides"):
             raise RuntimeError("the server sent no slides for this reel")
         from render import render_reel
+        # on YouTube the Instagram handle means nothing: point viewers to the website instead
+        if job["kind"] == "yt_video" and isinstance(spec.get("brand"), dict):
+            spec["brand"] = {**spec["brand"], "handle": ""}
+            if not spec["brand"].get("site"): spec["brand"]["site"] = "crawliz.com" if "crawliz" in str(spec["brand"].get("name", "")).lower() else ""
         # each slide is animated piece by piece in a browser, with music made for this reel at the same tempo
         seed = spec.get("seed") if isinstance(spec.get("seed"), int) else int(job["id"].replace("-", "")[:8], 16)
         # YouTube videos carry a voiceover: one clip per scene, downloaded here and laid under the scenes
