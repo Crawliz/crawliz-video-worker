@@ -8,7 +8,7 @@
   html,body{width:1080px;height:1920px;overflow:hidden;background:#000}
   #stage{position:relative;width:1080px;height:1920px;overflow:hidden}
   .scene{position:absolute;inset:0;overflow:hidden;will-change:transform,clip-path}
-  .blob{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55}
+  .blob{position:absolute;border-radius:50%;opacity:.55}
   .lines{position:absolute;inset:-200px;opacity:.07;background:repeating-linear-gradient(135deg,var(--ink) 0 2px,transparent 2px 54px)}
   .content{position:absolute;left:90px;right:90px;top:300px;bottom:420px;display:flex;flex-direction:column;justify-content:center}
   .kick{align-self:flex-start;display:inline-flex;align-items:center;gap:12px;font:700 38px/1 var(--bf);padding:18px 30px;border-radius:999px;background:var(--ac);color:var(--acx);transform-origin:0 50%;letter-spacing:.2px}
@@ -45,6 +45,28 @@
   .card img{width:100%;height:100%;object-fit:cover;display:block}
   .endlogo{width:220px;height:220px;border-radius:56px;object-fit:cover;box-shadow:0 30px 60px -20px rgba(0,0,0,.5);align-self:flex-start}
   .handle{position:absolute;left:70px;bottom:300px;font:600 34px/1 var(--bf);color:var(--ink);opacity:.7}
+  /* captions (voiceover subtitles) */
+  .caps{position:absolute;left:50%;bottom:470px;transform:translateX(-50%);max-width:88%;width:max-content;text-align:center;font:800 46px/1.28 var(--bf);color:#fff;padding:16px 28px;border-radius:20px;background:rgba(12,10,20,.74);z-index:60;opacity:0}
+  .caps b{color:var(--capac,#FFD54A)}
+  /* landscape (16:9 YouTube) */
+  body.land,body.land #stage{width:1920px;height:1080px}
+  body.land .content{left:130px;right:auto;width:860px;top:150px;bottom:190px}
+  body.land .scene.textonly .content{width:1500px;top:170px;bottom:200px}
+  body.land .scene.textonly .sb{font-size:44px;max-width:1300px}
+  body.land .scene.textonly li{font-size:48px}
+  body.land .kick{font-size:30px;padding:14px 24px}
+  body.land .hl{margin-top:28px}
+  body.land .sb{font-size:36px;margin-top:26px}
+  body.land ul{margin-top:30px;gap:20px}
+  body.land li{font-size:40px;gap:22px}
+  body.land li .ck{width:64px;height:64px}body.land li .ck svg{width:38px;height:38px}
+  body.land .cta{font-size:36px;padding:22px 40px;margin-top:34px}
+  body.land .top{top:66px;left:130px;right:130px}
+  body.land .top img{width:56px;height:56px;border-radius:16px}body.land .top b{font-size:32px}
+  body.land .bars{top:34px;left:130px;right:130px}
+  body.land .handle{left:130px;bottom:56px;font-size:28px}
+  body.land .endlogo{width:160px;height:160px;border-radius:40px}
+  body.land .caps{bottom:54px;font-size:38px;max-width:70%}
 </style></head>
 <body><div id="stage"></div>
 <script>
@@ -61,7 +83,7 @@ function lum(c) { const [r, g, b] = hex(c).map((v) => { v /= 255; return v <= .0
 const on = (bg) => lum(bg) > .45 ? "#15131F" : "#FFFFFF";
 function shade(c, k) { const [r, g, b] = hex(c); const f = (v) => Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k); return `rgb(${f(r)},${f(g)},${f(b)})`; }
 
-let SPEC, SCENES = [], TOTAL = 0, BEAT = 60 / 112;
+let SPEC, SCENES = [], TOTAL = 0, BEAT = 60 / 112, LAND = false, W = 1080, H = 1920, VOICE_LEAD = 0.35;
 const TRANS = 0.5;  // transition length (s)
 
 function palette(name, col) {
@@ -91,7 +113,7 @@ function lineHTML(text, mode) {
 function buildScene(sl, i, n) {
   const brand = SPEC.brand, col = brand.colors || {};
   const p = palette(sl.palette || ["primary", "dark", "light", "accent", "secondary"][i % 5], col);
-  const el = document.createElement("div"); el.className = "scene";
+  const el = document.createElement("div"); el.className = "scene" + (sl.image?.url || sl.card ? "" : " textonly");
   el.style.cssText = `background:${p.bg};--ink:${p.ink};--ac:${p.ac};--acx:${p.acx};--hf:'${brand.h || "Poppins"}',system-ui,sans-serif;--bf:'${brand.b || "Inter"}',system-ui,sans-serif`;
   const last = i === n - 1, first = i === 0;
   const img = sl.image && sl.image.url ? sl.image : null;
@@ -100,10 +122,11 @@ function buildScene(sl, i, n) {
   const bullets = (sl.bullets || sl.options || []).slice(0, 4);
   // layout: with a picture, text sits on top and the device takes the lower half
   const hasMedia = !!(img || card);
-  el.innerHTML = `<div class="blob" style="width:900px;height:900px;background:${p.b1};left:-300px;top:-200px"></div>
-    <div class="blob" style="width:760px;height:760px;background:${p.b2};right:-320px;bottom:-160px;opacity:.35"></div>
+  // soft glows as radial gradients (same look as a blurred circle, far cheaper to draw every frame)
+  el.innerHTML = `<div class="blob" style="width:1260px;height:1260px;background:radial-gradient(closest-side,${p.b1} 0%,${p.b1} 45%,transparent 100%);left:-480px;top:-380px"></div>
+    <div class="blob" style="width:1120px;height:1120px;background:radial-gradient(closest-side,${p.b2} 0%,${p.b2} 40%,transparent 100%);right:-500px;bottom:-340px;opacity:.35"></div>
     <div class="lines"></div>
-    <div class="content" style="${card ? "display:none" : hasMedia ? "top:290px;bottom:auto;justify-content:flex-start" : ""}">
+    <div class="content" style="${card ? "display:none" : hasMedia && !LAND ? "top:290px;bottom:auto;justify-content:flex-start" : ""}">
       ${last && brand.logo ? `<img class="endlogo" src="${esc(brand.logo)}">` : ""}
       ${sl.kicker ? `<div class="kick">${esc(sl.kicker)}</div>` : ""}
       <div class="hl">${lineHTML(sl.headline, mode)}<i class="mark"></i></div>
@@ -115,15 +138,16 @@ function buildScene(sl, i, n) {
       ? `<div class="dev browser" style="top:0"><div class="bar"><i></i><i></i><i></i><span>${esc(brand.site || "")}</span></div><div class="scr" style="height:600px"><img src="${esc(img.url)}"><i class="tap"></i></div></div>`
       : `<div class="dev phone" style="top:0"><div class="scr"><img src="${esc(img.url)}"><i class="tap"></i></div></div>`) : ""}
     ${card ? `<div class="card" style="top:0"><img src="${esc(card)}"></div>` : ""}
-    <div class="handle">${esc(brand.handle ? "@" + brand.handle : brand.site || "")}</div>`;
+    <div class="handle">${esc(brand.handle ? "@" + brand.handle : brand.site || "")}</div>
+    ${sl.narration && SPEC.captions !== false ? `<div class="caps"></div>` : ""}`;
   return { el, sl, p, mode, first, last, img, card, bullets, hasMedia };
 }
 
 function layoutScene(S) {
   const { el, hasMedia, bullets, last } = S;
   const hl = el.querySelector(".hl"), content = el.querySelector(".content");
-  const budget = hasMedia ? 420 : bullets.length ? 520 : last ? 640 : 820;
-  if (!S.card) S.size = fitHeadline(hl, hasMedia ? 104 : S.first ? 150 : 132, 58, budget);
+  const budget = LAND ? (bullets.length ? 300 : S.sl.sub ? 380 : 520) : hasMedia ? 420 : bullets.length ? 520 : last ? 640 : 820;
+  if (!S.card) S.size = LAND ? fitHeadline(hl, hasMedia ? 92 : S.first ? 150 : 128, 46, hasMedia ? budget : budget + 160) : fitHeadline(hl, hasMedia ? 104 : S.first ? 150 : 132, 58, budget);
   // the marker sits under the last line of the headline
   const words = [...hl.querySelectorAll(".w")], lastW = words[words.length - 1];
   if (lastW) {
@@ -138,9 +162,17 @@ function layoutScene(S) {
     // a finished design already carries its own words, so it gets the whole frame
     const textBottom = S.card ? 260 : content.offsetTop + content.offsetHeight;
     const isBrowser = dev.classList.contains("browser"), isCard = dev.classList.contains("card");
-    const room = 1920 - 300 - textBottom - 60;   // keep the bottom 300px clear for the app's caption
-    const h0 = isBrowser ? 662 : isCard ? 1100 : 1140, sc = clamp(room / h0, .45, isBrowser ? 1 : .95);
-    S.dev = dev; S.devScale = sc; S.devTop = textBottom + 50;
+    const h0 = isBrowser ? 662 : isCard ? 1100 : 1140, w0 = isBrowser ? 940 : isCard ? 880 : 560;
+    if (LAND) {
+      // landscape: text on the left, the screen on the right, vertically centred
+      const sc = Math.min(740 / w0, 800 / h0);
+      S.dev = dev; S.devScale = sc; S.devTop = Math.round(540 - h0 * sc / 2); dev.style.left = "1440px";
+    } else {
+      const reserve = S.sl.narration && SPEC.captions !== false ? 640 : 300;   // keep the bottom clear for the app's caption (and ours)
+      const room = 1920 - reserve - textBottom - 60;
+      const sc = clamp(room / h0, .45, isBrowser ? 1 : .95);
+      S.dev = dev; S.devScale = sc; S.devTop = textBottom + 50;
+    }
     dev.style.transformOrigin = "50% 0";
     const im = dev.querySelector("img"); S.devImg = im; S.tap = dev.querySelector(".tap");
   }
@@ -154,13 +186,36 @@ function layoutScene(S) {
   S.tDev = Math.max(0.35, S.tHl + 0.3);
   const read = (S.sl.sub ? 1.4 : 0) + bullets.length * 0.55 + (S.dev ? 1.6 : 0) + 1.3;
   let dur = clamp(S.tSub + read, 3.2, 7);
-  // snap to the music: whole bars of 4 beats
   dur = Math.ceil(dur / (BEAT * 2)) * BEAT * 2;   // whole half-bars, so every cut lands on the beat
+  const v = (SPEC.voice || [])[S.idx];
+  if (v && v.dur) {
+    // a voiced scene lasts as long as its line, plus a breath; animations stretch to match
+    dur = Math.max(VOICE_LEAD + v.dur + 0.55, 2.4);
+    S.vdur = v.dur;
+    if (bullets.length) S.listGap = clamp((dur * 0.62) / bullets.length, .5, 3);
+  }
   S.dur = dur;
+  // captions: the line split into short chunks, each shown while it's being said
+  if (S.sl.narration && SPEC.captions !== false) {
+    const words = String(S.sl.narration).replace(/\s+/g, " ").trim().split(" ");
+    const chunks = []; let cur = [];
+    for (const w of words) { cur.push(w); if (cur.length >= (LAND ? 8 : 5) || /[.!?,;:]$/.test(w) && cur.length >= 3) { chunks.push(cur.join(" ")); cur = []; } }
+    if (cur.length) chunks.push(cur.join(" "));
+    const total = chunks.reduce((a, c) => a + c.length, 0) || 1, span = S.vdur || Math.max(1, dur - 0.6);
+    let t = VOICE_LEAD; S.caps = chunks.map((c) => { const d = span * c.length / total; const o = { t0: t, t1: t + d, text: c }; t += d; return o; });
+    S.capEl = el.querySelector(".caps");
+  }
 }
 
 function drawScene(S, u) {
   const { el } = S;
+  if (S.capEl) {
+    const c = S.caps.find((k) => u >= k.t0 && u < k.t1 + 0.05);
+    if (c) {
+      if (S.capEl.dataset.t !== c.text) { S.capEl.dataset.t = c.text; const ws = c.text.split(" "); S.capEl.innerHTML = ws.map((w, i) => i === ws.length - 1 && ws.length > 2 ? `<b>${esc(w)}</b>` : esc(w)).join(" "); }
+      const k = eBack(lin(u, c.t0, c.t0 + .18)); S.capEl.style.opacity = 1; S.capEl.style.transform = `translateX(-50%) scale(${mix(.92, 1, k)})`;
+    } else S.capEl.style.opacity = 0;
+  }
   // background drift
   const bl = el.querySelectorAll(".blob");
   bl[0].style.transform = `translate(${Math.sin(u * .6 + S.dur) * 80}px,${Math.cos(u * .5) * 60}px)`;
@@ -194,7 +249,7 @@ function drawScene(S, u) {
   if (sb) { const x = eOut(lin(u, S.tSub, S.tSub + .6)); sb.style.opacity = x * .86; sb.style.transform = `translateY(${mix(40, 0, x)}px)`; }
   // list items tick in
   el.querySelectorAll("li").forEach((li, i) => {
-    const t0 = S.tList + i * .5, x = eOut(lin(u, t0, t0 + .5));
+    const t0 = S.tList + i * (S.listGap || .5), x = eOut(lin(u, t0, t0 + .5));
     li.style.opacity = x; li.style.transform = `translateX(${mix(-90, 0, x)}px)`;
     const ck = li.querySelector(".ck"); ck.style.transform = `scale(${mix(.2, 1, eBack(lin(u, t0 + .1, t0 + .55)))})`;
     li.querySelector("path").style.strokeDashoffset = 40 * (1 - eOut(lin(u, t0 + .3, t0 + .75)));
@@ -207,7 +262,7 @@ function drawScene(S, u) {
     const x = eOut(lin(u, S.tDev, S.tDev + .9));
     const rot = mix(8, S.card ? -2 : 0, eOut(lin(u, S.tDev, S.tDev + 1.3)));
     S.dev.style.top = S.devTop + "px";
-    S.dev.style.transform = `translateX(-50%) translateY(${mix(1100, 0, x)}px) rotate(${rot}deg) scale(${S.devScale * mix(.9, 1, x)})`;
+    S.dev.style.transform = `translateX(-50%) translate${LAND ? "X" : "Y"}(${mix(LAND ? 900 : 1100, 0, x)}px) rotate(${rot}deg) scale(${S.devScale * mix(.9, 1, x)})`;
     if (S.devImg && S.img) {
       const pos = S.img.pos ?? 0, zoom = Math.max(1, S.img.zoom || 1);
       const z = mix(zoom, zoom * 1.12, eInOut(lin(u, S.tDev + 1, S.dur)));
@@ -232,6 +287,8 @@ const KINDS = ["circle", "push", "wipe", "zoom", "up"];
 // ---------- public API used by the worker ----------
 window.setup = async (spec) => {
   SPEC = spec; BEAT = 60 / (spec.bpm || 112);
+  LAND = spec.aspect === "16:9"; W = LAND ? 1920 : 1080; H = LAND ? 1080 : 1920;
+  if (LAND) document.body.classList.add("land");
   const b = spec.brand;
   const fams = [...new Set([b.h, b.b].filter(Boolean))];
   if (fams.length && spec.webfonts !== false) {
@@ -241,8 +298,8 @@ window.setup = async (spec) => {
     await new Promise((r) => { l.onload = r; l.onerror = r; setTimeout(r, 6000); });
   }
   const stage = document.getElementById("stage");
-  const slides = spec.slides.slice(0, 8);
-  SCENES = slides.map((sl, i) => buildScene(sl, i, slides.length));
+  const slides = spec.slides.slice(0, LAND ? 24 : 12);
+  SCENES = slides.map((sl, i) => Object.assign(buildScene(sl, i, slides.length), { idx: i }));
   SCENES.forEach((S) => stage.appendChild(S.el));
   // progress bars and brand lockup ride on top of every scene
   const chrome = document.createElement("div"); chrome.id = "chrome";
@@ -257,7 +314,7 @@ window.setup = async (spec) => {
   let t = 0; SCENES.forEach((S, i) => { S.start = t; t += S.dur; S.kind = KINDS[(i + (spec.seed || 0)) % KINDS.length]; });
   TOTAL = t;
   window.seek(0);
-  return { duration: TOTAL, scenes: SCENES.map((S) => +S.dur.toFixed(2)), bpm: spec.bpm || 112 };
+  return { duration: TOTAL, scenes: SCENES.map((S) => +S.dur.toFixed(2)), starts: SCENES.map((S) => +S.start.toFixed(3)), voiceLead: VOICE_LEAD, width: W, height: H, bpm: spec.bpm || 112 };
 };
 
 window.seek = (t) => {

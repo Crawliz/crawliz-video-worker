@@ -5,6 +5,7 @@ Runs on GitHub Actions. Asks the Crawliz server for queued video jobs, makes the
 uploads it to the one-time upload links the server hands out, and reports back.
 
 Jobs:
+  yt_video   a YouTube Short (9:16) or longer video (16:9) with a voiceover and captions, made from a script
   post_reel  an approved carousel/single post -> a 9:16 motion-designed reel (render.py + motion/reel.html):
              headlines type out or land word by word, list items tick in, screenshots rise in a phone or
              browser and zoom to what matters, beat-timed transitions, original music made for each reel.
@@ -227,14 +228,22 @@ def do_job(r):
         from render import render_reel
         # each slide is animated piece by piece in a browser, with music made for this reel at the same tempo
         seed = spec.get("seed") if isinstance(spec.get("seed"), int) else int(job["id"].replace("-", "")[:8], 16)
-        checks = render_reel(spec, out, cover, seed=seed, log=log)
+        # YouTube videos carry a voiceover: one clip per scene, downloaded here and laid under the scenes
+        voice_files = None
+        if spec.get("voice"):
+            voice_files = []
+            for i, v in enumerate(spec["voice"]):
+                voice_files.append(fetch(v["url"], os.path.join(work, f"v{i}.wav"), timeout=120) if v and v.get("url") else None)
+        checks = render_reel(spec, out, cover, seed=seed, log=log, voice_files=voice_files)
         checks = {**checks, **{k: v for k, v in probe(out).items() if k != "duration"}}
         problems = []
-        if not (4 <= checks["duration"] <= 90): problems.append(f"length {checks['duration']:.1f}s is outside 4-90 s")
-        if (checks["width"], checks["height"]) != (W, H): problems.append("wrong size")
+        land = spec.get("aspect") == "16:9"
+        longest = 900 if job["kind"] == "yt_video" else 90
+        if not (4 <= checks["duration"] <= longest): problems.append(f"length {checks['duration']:.1f}s is outside 4-{longest} s")
+        if (checks["width"], checks["height"]) != ((1920, 1080) if land else (W, H)): problems.append("wrong size")
         if checks["codec"] != "h264": problems.append("not H.264")
         if not checks["has_audio"]: problems.append("no music track")
-        if checks["bytes"] > 95 * 1024 * 1024: problems.append("file is over 95 MB")
+        if checks["bytes"] > (480 if land else 95) * 1024 * 1024: problems.append("file is too large")
         if problems:
             raise RuntimeError("the reel failed its checks: " + "; ".join(problems))
         checks["ok"] = True
