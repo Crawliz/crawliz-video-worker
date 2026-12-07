@@ -226,7 +226,8 @@ def do_job(r):
             raise RuntimeError("the server sent no slides for this reel")
         from render import render_reel
         # each slide is animated piece by piece in a browser, with music made for this reel at the same tempo
-        checks = render_reel(spec, out, cover, seed=int(job["id"].replace("-", "")[:8], 16), log=log)
+        seed = spec.get("seed") if isinstance(spec.get("seed"), int) else int(job["id"].replace("-", "")[:8], 16)
+        checks = render_reel(spec, out, cover, seed=seed, log=log)
         checks = {**checks, **{k: v for k, v in probe(out).items() if k != "duration"}}
         problems = []
         if not (4 <= checks["duration"] <= 90): problems.append(f"length {checks['duration']:.1f}s is outside 4-90 s")
