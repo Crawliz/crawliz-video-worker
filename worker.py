@@ -5,8 +5,9 @@ Runs on GitHub Actions. Asks the Crawliz server for queued video jobs, makes the
 uploads it to the one-time upload links the server hands out, and reports back.
 
 Jobs:
-  post_reel  an approved carousel/single post -> a 9:16 reel: each slide gently zooms or pans,
-             soft transitions between slides, public-domain (CC0) music, first slide as the cover.
+  post_reel  an approved carousel/single post -> a 9:16 motion-designed reel (render.py + motion/reel.html):
+             headlines type out or land word by word, list items tick in, screenshots rise in a phone or
+             browser and zoom to what matters, beat-timed transitions, original music made for each reel.
   frames     an uploaded screen recording -> 6 preview frames + a contact sheet.
 
 The worker holds no secrets: it proves who it is with GitHub's own signed identity token,
@@ -219,10 +220,23 @@ def do_job(r):
             api({"action": "done", "job_id": job["id"], "ok": True, "frames": len(frames), "duration": dur})
             return
         post = r.get("post") or {}
-        urls = post.get("image_urls") or []
-        imgs = [fetch(u, os.path.join(work, f"s{i}.png")) for i, u in enumerate(urls)]
         out, cover = os.path.join(work, "reel.mp4"), os.path.join(work, "cover.jpg")
-        checks = make_reel(imgs, out, cover, seed=job["id"])
+        spec = r.get("reel")
+        if not spec or not spec.get("slides"):
+            raise RuntimeError("the server sent no slides for this reel")
+        from render import render_reel
+        # each slide is animated piece by piece in a browser, with music made for this reel at the same tempo
+        checks = render_reel(spec, out, cover, seed=int(job["id"].replace("-", "")[:8], 16), log=log)
+        checks = {**checks, **{k: v for k, v in probe(out).items() if k != "duration"}}
+        problems = []
+        if not (4 <= checks["duration"] <= 90): problems.append(f"length {checks['duration']:.1f}s is outside 4-90 s")
+        if (checks["width"], checks["height"]) != (W, H): problems.append("wrong size")
+        if checks["codec"] != "h264": problems.append("not H.264")
+        if not checks["has_audio"]: problems.append("no music track")
+        if checks["bytes"] > 95 * 1024 * 1024: problems.append("file is over 95 MB")
+        if problems:
+            raise RuntimeError("the reel failed its checks: " + "; ".join(problems))
+        checks["ok"] = True
         upload(r["upload"]["video"], out, "video/mp4")
         upload(r["upload"]["cover"], cover, "image/jpeg")
         api({"action": "done", "job_id": job["id"], "ok": True, "checks": checks})

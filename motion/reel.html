@@ -1,0 +1,283 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- Crawliz reel engine: turns a post's slides into a 9:16 motion-designed reel.
+     The worker calls setup(spec), then seek(t) for every frame and screenshots the page.
+     Everything is a pure function of time, so frames are exact and repeatable. -->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1080px;height:1920px;overflow:hidden;background:#000}
+  #stage{position:relative;width:1080px;height:1920px;overflow:hidden}
+  .scene{position:absolute;inset:0;overflow:hidden;will-change:transform,clip-path}
+  .blob{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55}
+  .lines{position:absolute;inset:-200px;opacity:.07;background:repeating-linear-gradient(135deg,var(--ink) 0 2px,transparent 2px 54px)}
+  .content{position:absolute;left:90px;right:90px;top:300px;bottom:420px;display:flex;flex-direction:column;justify-content:center}
+  .kick{align-self:flex-start;display:inline-flex;align-items:center;gap:12px;font:700 38px/1 var(--bf);padding:18px 30px;border-radius:999px;background:var(--ac);color:var(--acx);transform-origin:0 50%;letter-spacing:.2px}
+  .hl{font-family:var(--hf);font-weight:800;color:var(--ink);line-height:1.06;letter-spacing:-1.5px;margin-top:40px;position:relative}
+  .hl .w{display:inline-block;will-change:transform,opacity,filter}
+  .hl .c{visibility:hidden}
+  .hl .caret{display:inline-block;width:8px;height:.9em;background:var(--ac);vertical-align:-.08em;margin-left:6px;border-radius:3px}
+  .mark{position:absolute;height:.32em;background:var(--ac);opacity:.55;z-index:-1;border-radius:8px;transform-origin:0 50%}
+  .sb{font:500 46px/1.35 var(--bf);color:var(--ink);opacity:.86;margin-top:38px}
+  ul{list-style:none;margin-top:46px;display:flex;flex-direction:column;gap:30px}
+  li{display:flex;align-items:center;gap:28px;font:650 54px/1.2 var(--bf);color:var(--ink)}
+  li .ck{flex:none;width:84px;height:84px;border-radius:50%;background:var(--ac);display:grid;place-items:center}
+  li .ck svg{width:50px;height:50px}
+  li .ck path{fill:none;stroke:var(--acx);stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:40;}
+  .cta{align-self:flex-start;margin-top:52px;font:800 48px/1 var(--bf);padding:30px 50px;border-radius:999px;background:var(--ac);color:var(--acx);box-shadow:0 24px 50px -18px rgba(0,0,0,.5)}
+  .top{position:absolute;left:70px;right:70px;top:140px;display:flex;align-items:center;gap:20px;color:var(--ink)}
+  .top img{width:72px;height:72px;border-radius:20px;object-fit:cover;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+  .top b{font:800 40px/1 var(--bf);letter-spacing:-.5px}
+  .bars{position:absolute;left:70px;right:70px;top:96px;display:flex;gap:10px}
+  .bars i{flex:1;height:7px;border-radius:9px;background:var(--ink);opacity:.25;position:relative;overflow:hidden}
+  .bars i b{position:absolute;inset:0;background:var(--ink);transform-origin:0 50%;transform:scaleX(0)}
+  /* devices */
+  .dev{position:absolute;left:50%;will-change:transform}
+  .phone{width:560px;height:1140px;border-radius:84px;background:#0d0d12;padding:20px;box-shadow:0 60px 120px -30px rgba(0,0,0,.6)}
+  .phone .scr{width:100%;height:100%;border-radius:66px;overflow:hidden;background:#fff;position:relative}
+  .browser{width:940px;border-radius:30px;background:#fff;overflow:hidden;box-shadow:0 60px 120px -30px rgba(0,0,0,.55)}
+  .browser .bar{height:62px;background:#F1F1F4;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid #e4e4ea}
+  .browser .bar i{width:17px;height:17px;border-radius:50%;background:#FF5F57}.browser .bar i:nth-child(2){background:#FEBC2E}.browser .bar i:nth-child(3){background:#28C840}
+  .browser .bar span{margin-left:18px;height:38px;flex:1;max-width:62%;border-radius:12px;background:#fff;font:500 22px/38px Inter,system-ui,sans-serif;color:#666;padding:0 18px;white-space:nowrap;overflow:hidden}
+  .browser .scr{position:relative;overflow:hidden;background:#fff}
+  .scr img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;will-change:transform}
+  .tap{position:absolute;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:6px solid rgba(255,255,255,.95);box-shadow:0 0 0 4px rgba(0,0,0,.25);opacity:0}
+  .card{position:absolute;left:50%;width:880px;height:1100px;border-radius:40px;overflow:hidden;box-shadow:0 60px 120px -30px rgba(0,0,0,.6)}
+  .card img{width:100%;height:100%;object-fit:cover;display:block}
+  .endlogo{width:220px;height:220px;border-radius:56px;object-fit:cover;box-shadow:0 30px 60px -20px rgba(0,0,0,.5);align-self:flex-start}
+  .handle{position:absolute;left:70px;bottom:300px;font:600 34px/1 var(--bf);color:var(--ink);opacity:.7}
+</style></head>
+<body><div id="stage"></div>
+<script>
+// ---------- easing + helpers ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lin = (t, a, b) => clamp((t - a) / (b - a));
+const eOut = (x) => 1 - Math.pow(1 - x, 3);
+const eInOut = (x) => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const eBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const mix = (a, b, k) => a + (b - a) * k;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function hex(c) { c = String(c || "#888").replace("#", ""); if (c.length === 3) c = c.split("").map((x) => x + x).join(""); const n = parseInt(c, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function lum(c) { const [r, g, b] = hex(c).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * r + .7152 * g + .0722 * b; }
+const on = (bg) => lum(bg) > .45 ? "#15131F" : "#FFFFFF";
+function shade(c, k) { const [r, g, b] = hex(c); const f = (v) => Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k); return `rgb(${f(r)},${f(g)},${f(b)})`; }
+
+let SPEC, SCENES = [], TOTAL = 0, BEAT = 60 / 112;
+const TRANS = 0.5;  // transition length (s)
+
+function palette(name, col) {
+  const P = col.primary || "#6040ff", S = col.secondary || "#ff8040", A = col.accent || S, D = col.dark || "#16131f", L = col.light || "#ffffff";
+  const pick = { primary: [P, S], dark: [D, P], light: [L === "#ffffff" ? "#F7F5FF" : L, P], accent: [A, D], secondary: [S, D] }[name] || [P, S];
+  let [bg, ac] = pick;
+  if (Math.abs(lum(bg) - lum(ac)) < .08) ac = on(bg) === "#FFFFFF" ? "#FFFFFF" : D;
+  return { bg, ac, ink: on(bg), acx: on(ac), b1: shade(bg, .22), b2: shade(ac, .1) };
+}
+
+// headline size: biggest that fits the width and a height budget
+function fitHeadline(el, maxPx, minPx, maxH) {
+  let s = maxPx; el.style.fontSize = s + "px";
+  while (s > minPx && (el.scrollWidth > el.clientWidth + 2 || el.offsetHeight > maxH)) { s -= 4; el.style.fontSize = s + "px"; }
+  return s;
+}
+function lineHTML(text, mode) {
+  // keep the writer's own line breaks; words animate in, or characters type out
+  return String(text || "").split("\n").map((line) => line.split(/(\s+)/).map((w) => {
+    if (/^\s+$/.test(w)) return " ";
+    if (mode === "type") return `<span class="w">${[...w].map((ch) => `<span class="c">${esc(ch)}</span>`).join("")}</span>`;
+    return `<span class="w">${esc(w)}</span>`;
+  }).join("")).join("<br>");
+}
+
+// ---------- scenes ----------
+function buildScene(sl, i, n) {
+  const brand = SPEC.brand, col = brand.colors || {};
+  const p = palette(sl.palette || ["primary", "dark", "light", "accent", "secondary"][i % 5], col);
+  const el = document.createElement("div"); el.className = "scene";
+  el.style.cssText = `background:${p.bg};--ink:${p.ink};--ac:${p.ac};--acx:${p.acx};--hf:'${brand.h || "Poppins"}',system-ui,sans-serif;--bf:'${brand.b || "Inter"}',system-ui,sans-serif`;
+  const last = i === n - 1, first = i === 0;
+  const img = sl.image && sl.image.url ? sl.image : null;
+  const card = !img && sl.card ? sl.card : null;   // a finished design (e.g. from Canva): animate the picture itself
+  const mode = first || last ? "words" : (i % 2 ? "type" : "words");
+  const bullets = (sl.bullets || sl.options || []).slice(0, 4);
+  // layout: with a picture, text sits on top and the device takes the lower half
+  const hasMedia = !!(img || card);
+  el.innerHTML = `<div class="blob" style="width:900px;height:900px;background:${p.b1};left:-300px;top:-200px"></div>
+    <div class="blob" style="width:760px;height:760px;background:${p.b2};right:-320px;bottom:-160px;opacity:.35"></div>
+    <div class="lines"></div>
+    <div class="content" style="${card ? "display:none" : hasMedia ? "top:290px;bottom:auto;justify-content:flex-start" : ""}">
+      ${last && brand.logo ? `<img class="endlogo" src="${esc(brand.logo)}">` : ""}
+      ${sl.kicker ? `<div class="kick">${esc(sl.kicker)}</div>` : ""}
+      <div class="hl">${lineHTML(sl.headline, mode)}<i class="mark"></i></div>
+      ${sl.sub && !(hasMedia && bullets.length) ? `<div class="sb">${esc(sl.sub)}</div>` : ""}
+      ${bullets.length && !hasMedia ? `<ul>${bullets.map((b) => `<li><span class="ck"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>${esc(b)}</span></li>`).join("")}</ul>` : ""}
+      ${sl.cta || last ? `<div class="cta">${esc(sl.cta || "Link in bio")}</div>` : ""}
+    </div>
+    ${img ? (img.shape && img.shape !== "phone"
+      ? `<div class="dev browser" style="top:0"><div class="bar"><i></i><i></i><i></i><span>${esc(brand.site || "")}</span></div><div class="scr" style="height:600px"><img src="${esc(img.url)}"><i class="tap"></i></div></div>`
+      : `<div class="dev phone" style="top:0"><div class="scr"><img src="${esc(img.url)}"><i class="tap"></i></div></div>`) : ""}
+    ${card ? `<div class="card" style="top:0"><img src="${esc(card)}"></div>` : ""}
+    <div class="handle">${esc(brand.handle ? "@" + brand.handle : brand.site || "")}</div>`;
+  return { el, sl, p, mode, first, last, img, card, bullets, hasMedia };
+}
+
+function layoutScene(S) {
+  const { el, hasMedia, bullets, last } = S;
+  const hl = el.querySelector(".hl"), content = el.querySelector(".content");
+  const budget = hasMedia ? 420 : bullets.length ? 520 : last ? 640 : 820;
+  if (!S.card) S.size = fitHeadline(hl, hasMedia ? 104 : S.first ? 150 : 132, 58, budget);
+  // the marker sits under the last line of the headline
+  const words = [...hl.querySelectorAll(".w")], lastW = words[words.length - 1];
+  if (lastW) {
+    const top = lastW.offsetTop; const lineWords = words.filter((w) => Math.abs(w.offsetTop - top) < 4);
+    const x0 = Math.min(...lineWords.map((w) => w.offsetLeft)), x1 = Math.max(...lineWords.map((w) => w.offsetLeft + w.offsetWidth));
+    Object.assign(hl.querySelector(".mark").style, { left: x0 - 8 + "px", width: x1 - x0 + 16 + "px", top: top + lastW.offsetHeight * .62 + "px" });
+  }
+  S.words = words; S.chars = [...hl.querySelectorAll(".c")];
+  // the device goes below the text
+  const dev = el.querySelector(".dev, .card");
+  if (dev) {
+    // a finished design already carries its own words, so it gets the whole frame
+    const textBottom = S.card ? 260 : content.offsetTop + content.offsetHeight;
+    const isBrowser = dev.classList.contains("browser"), isCard = dev.classList.contains("card");
+    const room = 1920 - 300 - textBottom - 60;   // keep the bottom 300px clear for the app's caption
+    const h0 = isBrowser ? 662 : isCard ? 1100 : 1140, sc = clamp(room / h0, .45, isBrowser ? 1 : .95);
+    S.dev = dev; S.devScale = sc; S.devTop = textBottom + 50;
+    dev.style.transformOrigin = "50% 0";
+    const im = dev.querySelector("img"); S.devImg = im; S.tap = dev.querySelector(".tap");
+  }
+  // timing (seconds, local to the scene)
+  const hlLen = (S.sl.headline || "").length, nW = words.length;
+  S.tKick = 0.15;
+  S.tHl = S.sl.kicker ? 0.45 : 0.2;
+  S.hlDur = S.mode === "type" ? Math.min(2.0, hlLen / 24) : Math.min(1.4, 0.12 * nW + 0.35);
+  S.tSub = S.tHl + S.hlDur + 0.15;
+  S.tList = S.tSub + (S.sl.sub ? 0.5 : 0);
+  S.tDev = Math.max(0.35, S.tHl + 0.3);
+  const read = (S.sl.sub ? 1.4 : 0) + bullets.length * 0.55 + (S.dev ? 1.6 : 0) + 1.3;
+  let dur = clamp(S.tSub + read, 3.2, 7);
+  // snap to the music: whole bars of 4 beats
+  dur = Math.ceil(dur / (BEAT * 2)) * BEAT * 2;   // whole half-bars, so every cut lands on the beat
+  S.dur = dur;
+}
+
+function drawScene(S, u) {
+  const { el } = S;
+  // background drift
+  const bl = el.querySelectorAll(".blob");
+  bl[0].style.transform = `translate(${Math.sin(u * .6 + S.dur) * 80}px,${Math.cos(u * .5) * 60}px)`;
+  bl[1].style.transform = `translate(${Math.cos(u * .4) * 70}px,${Math.sin(u * .7) * 90}px)`;
+  el.querySelector(".lines").style.transform = `translateX(${u * 22}px)`;
+  // kicker pops in
+  const k = el.querySelector(".kick");
+  if (k) { const x = lin(u, S.tKick, S.tKick + .45); k.style.transform = `scale(${mix(.4, 1, eBack(x))})`; k.style.opacity = clamp(x * 3); }
+  // end logo
+  const lg = el.querySelector(".endlogo");
+  if (lg) { const x = lin(u, 0, .6); lg.style.transform = `scale(${mix(.3, 1, eBack(x))}) rotate(${mix(-12, 0, eOut(x))}deg)`; lg.style.opacity = clamp(x * 2); }
+  // headline
+  if (S.mode === "type") {
+    const n = S.chars.length, shown = Math.floor(clamp((u - S.tHl) / S.hlDur) * n);
+    S.chars.forEach((c, i) => { c.style.visibility = i < shown ? "visible" : "hidden"; });
+    let caret = el.querySelector(".caret");
+    if (!caret) { caret = document.createElement("i"); caret.className = "caret"; }
+    const at = S.chars[Math.max(0, shown - 1)];
+    if (at) at.after(caret);
+    caret.style.opacity = u < S.tHl ? 0 : (u < S.tHl + S.hlDur ? 1 : (Math.floor((u - S.tHl - S.hlDur) / .45) % 2 ? 0 : 1));
+  } else {
+    S.words.forEach((w, i) => {
+      const x = eOut(lin(u, S.tHl + i * .11, S.tHl + i * .11 + .55));
+      w.style.transform = `translateY(${mix(70, 0, x)}px) scale(${mix(.92, 1, x)})`;
+      w.style.opacity = x; w.style.filter = `blur(${mix(12, 0, x)}px)`;
+    });
+  }
+  const mk = el.querySelector(".mark"); const mx = eInOut(lin(u, S.tHl + S.hlDur, S.tHl + S.hlDur + .45)); mk.style.transform = `scaleX(${mx})`;
+  // subline
+  const sb = el.querySelector(".sb");
+  if (sb) { const x = eOut(lin(u, S.tSub, S.tSub + .6)); sb.style.opacity = x * .86; sb.style.transform = `translateY(${mix(40, 0, x)}px)`; }
+  // list items tick in
+  el.querySelectorAll("li").forEach((li, i) => {
+    const t0 = S.tList + i * .5, x = eOut(lin(u, t0, t0 + .5));
+    li.style.opacity = x; li.style.transform = `translateX(${mix(-90, 0, x)}px)`;
+    const ck = li.querySelector(".ck"); ck.style.transform = `scale(${mix(.2, 1, eBack(lin(u, t0 + .1, t0 + .55)))})`;
+    li.querySelector("path").style.strokeDashoffset = 40 * (1 - eOut(lin(u, t0 + .3, t0 + .75)));
+  });
+  // call to action
+  const cta = el.querySelector(".cta");
+  if (cta) { const t0 = S.tSub + (S.sl.sub ? .5 : .1), x = eBack(lin(u, t0, t0 + .5)); cta.style.opacity = clamp(lin(u, t0, t0 + .2)); cta.style.transform = `scale(${mix(.5, 1, x) * (1 + .035 * Math.sin(Math.max(0, u - t0 - .5) * Math.PI * 2 / (BEAT * 2)))})`; }
+  // device: rises in, settles, then slowly zooms to the part that matters, with a tap
+  if (S.dev) {
+    const x = eOut(lin(u, S.tDev, S.tDev + .9));
+    const rot = mix(8, S.card ? -2 : 0, eOut(lin(u, S.tDev, S.tDev + 1.3)));
+    S.dev.style.top = S.devTop + "px";
+    S.dev.style.transform = `translateX(-50%) translateY(${mix(1100, 0, x)}px) rotate(${rot}deg) scale(${S.devScale * mix(.9, 1, x)})`;
+    if (S.devImg && S.img) {
+      const pos = S.img.pos ?? 0, zoom = Math.max(1, S.img.zoom || 1);
+      const z = mix(zoom, zoom * 1.12, eInOut(lin(u, S.tDev + 1, S.dur)));
+      S.devImg.style.objectPosition = `50% ${pos}%`; S.devImg.style.transformOrigin = `50% ${Math.max(pos, 20)}%`; S.devImg.style.transform = `scale(${z})`;
+    }
+    if (S.tap) { const t0 = S.tDev + 1.6, y = lin(u, t0, t0 + .7); S.tap.style.left = "62%"; S.tap.style.top = "48%"; S.tap.style.opacity = y > 0 && y < 1 ? 1 - y : 0; S.tap.style.transform = `scale(${mix(.4, 1.6, eOut(y))})`; }
+  }
+}
+
+// transitions between scenes: circle reveal, push, zoom-through, diagonal wipe
+function transition(kind, out, inn, k) {
+  const e = eInOut(k);
+  out.style.clipPath = inn.style.clipPath = "none"; out.style.transform = inn.style.transform = "none"; out.style.opacity = inn.style.opacity = 1; out.style.filter = "none";
+  if (kind === "circle") inn.style.clipPath = `circle(${e * 130}% at 50% 55%)`;
+  else if (kind === "push") { out.style.transform = `translateX(${-e * 100}%)`; inn.style.transform = `translateX(${(1 - e) * 100}%)`; }
+  else if (kind === "zoom") { out.style.transform = `scale(${1 + e * .35})`; out.style.opacity = 1 - e; out.style.filter = `blur(${e * 14}px)`; inn.style.transform = `scale(${.86 + e * .14})`; }
+  else if (kind === "up") { out.style.transform = `translateY(${-e * 30}%)`; inn.style.clipPath = `inset(${(1 - e) * 100}% 0 0 0)`; }
+  else inn.style.clipPath = `polygon(${(1 - e) * 160 - 30}% 0, 130% 0, 130% 100%, ${(1 - e) * 160 - 60}% 100%)`;
+}
+const KINDS = ["circle", "push", "wipe", "zoom", "up"];
+
+// ---------- public API used by the worker ----------
+window.setup = async (spec) => {
+  SPEC = spec; BEAT = 60 / (spec.bpm || 112);
+  const b = spec.brand;
+  const fams = [...new Set([b.h, b.b].filter(Boolean))];
+  if (fams.length && spec.webfonts !== false) {
+    const l = document.createElement("link"); l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?" + fams.map((f) => "family=" + encodeURIComponent(f) + ":wght@500;600;700;800").join("&") + "&display=block";
+    document.head.appendChild(l);
+    await new Promise((r) => { l.onload = r; l.onerror = r; setTimeout(r, 6000); });
+  }
+  const stage = document.getElementById("stage");
+  const slides = spec.slides.slice(0, 8);
+  SCENES = slides.map((sl, i) => buildScene(sl, i, slides.length));
+  SCENES.forEach((S) => stage.appendChild(S.el));
+  // progress bars and brand lockup ride on top of every scene
+  const chrome = document.createElement("div"); chrome.id = "chrome";
+  chrome.innerHTML = `<div class="bars">${SCENES.map(() => "<i><b></b></i>").join("")}</div><div class="top">${b.logo ? `<img src="${esc(b.logo)}">` : ""}<b>${esc(b.name || "")}</b></div>`;
+  chrome.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:50";
+  stage.appendChild(chrome);
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((im) => im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; setTimeout(r, 15000); })));
+  // a picture that didn't load is removed rather than shown as an empty box
+  document.querySelectorAll("img").forEach((im) => { if (!im.naturalWidth) { const dev = im.closest(".dev, .card"); (dev && !dev.classList.contains("top") ? dev : im).remove(); } });
+  SCENES.forEach(layoutScene);
+  let t = 0; SCENES.forEach((S, i) => { S.start = t; t += S.dur; S.kind = KINDS[(i + (spec.seed || 0)) % KINDS.length]; });
+  TOTAL = t;
+  window.seek(0);
+  return { duration: TOTAL, scenes: SCENES.map((S) => +S.dur.toFixed(2)), bpm: spec.bpm || 112 };
+};
+
+window.seek = (t) => {
+  const chrome = document.getElementById("chrome");
+  let cur = SCENES.findIndex((S) => t < S.start + S.dur); if (cur < 0) cur = SCENES.length - 1;
+  SCENES.forEach((S, i) => {
+    // a scene is visible from (start - TRANS) during its entry transition until its end
+    const visible = i === cur || (i === cur + 1 && t > S.start - TRANS);
+    S.el.style.display = visible ? "block" : "none";
+    S.el.style.zIndex = i;
+    if (visible) drawScene(S, Math.max(0, t - S.start + (i === cur + 1 ? 0 : 0)));
+  });
+  const S = SCENES[cur], nx = SCENES[cur + 1];
+  if (nx && t > nx.start - TRANS) transition(nx.kind, S.el, nx.el, (t - (nx.start - TRANS)) / TRANS);
+  else { S.el.style.clipPath = "none"; S.el.style.transform = "none"; S.el.style.opacity = 1; S.el.style.filter = "none"; }
+  // chrome colours follow the current scene
+  const ink = (nx && t > nx.start - TRANS / 2 ? nx : S).p.ink;
+  chrome.style.setProperty("--ink", ink); chrome.querySelector(".top").style.color = ink;
+  chrome.querySelectorAll(".bars b").forEach((b, i) => { const sc = SCENES[i]; b.style.transform = `scaleX(${clamp((t - sc.start) / sc.dur)})`; });
+  // the brand lockup fades in at the start
+  chrome.querySelector(".top").style.opacity = clamp(t / .5);
+};
+</script></body></html>
