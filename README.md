@@ -8,4 +8,6 @@ Makes Crawliz reels on GitHub Actions (free for public repositories).
 - No secrets live here. The worker proves who it is with GitHub's signed identity token (OIDC, audience `crawliz-video`); the server only accepts tokens from this repository.
 - Test locally: `python3 worker.py --local slide1.png slide2.png --out reel.mp4`
 
-Music: CC0 1.0 public domain tracks from https://freepd.com (free for commercial use, no attribution required).
+- **showcase**: a product's real, analysed screenshots become a 9:16 product video (motion/showcase.html): the camera moves to the parts that matter, highlights with labels, pointer clicks, word-by-word captions, intro and outro in the brand's colours, sound effects (sfx.py). The storyboard comes from the Crawliz server.
+
+Music: CC0 1.0 public domain tracks from https://freepd.com (free for commercial use, no attribution required), a different one per video (never one the brand heard in its last 4 videos). If no track can be downloaded, music.py generates one so a video is never silent.

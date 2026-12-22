@@ -9,7 +9,12 @@ Jobs:
   post_reel  an approved carousel/single post -> a 9:16 motion-designed reel (render.py + motion/reel.html):
              headlines type out or land word by word, list items tick in, screenshots rise in a phone or
              browser and zoom to what matters, beat-timed transitions, original music made for each reel.
+  showcase   a product's real screenshots -> a motion-designed product video (motion/showcase.html): camera moves to
+             the parts that matter, highlights, pointer clicks, captions, intro and outro; storyboard written by the server.
   frames     an uploaded screen recording -> 6 preview frames + a contact sheet.
+
+Music: a royalty-free track (CC0, FreePD.com) picked per video, never one the brand heard in its last few videos;
+if none can be downloaded, music is generated so a video never goes out silent.
 
 The worker holds no secrets: it proves who it is with GitHub's own signed identity token,
 which the server checks belongs to this repository.
@@ -86,10 +91,11 @@ def upload(slot, path, ctype):
 
 
 # ---------- making the reel ----------
-def pick_music(workdir, seed):
+def pick_music(workdir, seed, avoid=()):
     names = MUSIC[:]
     random.Random(seed).shuffle(names)
-    for name in names[:4]:
+    names = [n for n in names if n not in set(avoid)] + [n for n in names if n in set(avoid)]  # fresh tracks first
+    for name in names[:5]:
         for src in MUSIC_SOURCES:
             url = src.format(urllib.parse.quote(name))
             dest = os.path.join(workdir, "music.mp3")
@@ -223,8 +229,8 @@ def do_job(r):
         post = r.get("post") or {}
         out, cover = os.path.join(work, "reel.mp4"), os.path.join(work, "cover.jpg")
         spec = r.get("reel")
-        if not spec or not spec.get("slides"):
-            raise RuntimeError("the server sent no slides for this reel")
+        if not spec or not (spec.get("slides") or (spec.get("engine") == "showcase" and (spec.get("storyboard") or {}).get("scenes"))):
+            raise RuntimeError("the server sent nothing to animate for this video")
         from render import render_reel
         # on YouTube the Instagram handle means nothing: point viewers to the website instead
         if job["kind"] == "yt_video" and isinstance(spec.get("brand"), dict):
@@ -238,7 +244,9 @@ def do_job(r):
             voice_files = []
             for i, v in enumerate(spec["voice"]):
                 voice_files.append(fetch(v["url"], os.path.join(work, f"v{i}.wav"), timeout=120) if v and v.get("url") else None)
-        checks = render_reel(spec, out, cover, seed=seed, log=log, voice_files=voice_files)
+        music_file, music_name = pick_music(work, seed, r.get("avoid_music") or [])
+        checks = render_reel(spec, out, cover, seed=seed, log=log, voice_files=voice_files, music_file=music_file,
+                             music_name=f"{music_name} (FreePD, CC0)" if music_name else None)
         checks = {**checks, **{k: v for k, v in probe(out).items() if k != "duration"}}
         problems = []
         land = spec.get("aspect") == "16:9"

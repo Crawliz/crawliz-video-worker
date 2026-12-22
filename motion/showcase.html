@@ -1,0 +1,203 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- Crawliz showcase engine: real product screenshots → a motion-designed product video.
+     The renderer calls setup(storyboard), then seek(t) for every frame and screenshots the page.
+     Everything on screen is a pure function of t (no timers, no randomness), so frames are exact and repeatable.
+     Size comes from the URL: showcase.html?w=1920&h=1080 (16:9), ?w=1080&h=1920 (9:16), ?w=1080&h=1080 (1:1). -->
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Inter:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{overflow:hidden;background:#120f24}
+  #stage{position:relative;overflow:hidden;font-family:Inter,system-ui,sans-serif;color:#fff}
+  .bg,.grid,.glow{position:absolute;inset:0;pointer-events:none}
+  .grid{opacity:.06;background-image:linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px)}
+  .scene{position:absolute;inset:0;will-change:transform,opacity,filter}
+  .cap{position:absolute;display:flex;flex-direction:column;justify-content:center}
+  .cap h2{font-family:'Bricolage Grotesque',Inter,sans-serif;font-weight:800;letter-spacing:-.02em;line-height:1.04}
+  .cap h2 .w{display:inline-block;will-change:transform,opacity,filter;white-space:pre}
+  .cap h2 .key{color:var(--pl)}
+  .cap p{color:rgba(255,255,255,.78);line-height:1.4;font-weight:500}
+  .cap .bar{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--p),var(--a));transform-origin:0 50%}
+  .device{position:absolute;border-radius:18px;background:#1b1830;box-shadow:0 50px 120px -30px rgba(0,0,0,.75),0 0 0 1px rgba(255,255,255,.08);overflow:hidden}
+  .device .top{height:44px;display:flex;align-items:center;gap:9px;padding:0 18px;background:#232038;border-bottom:1px solid rgba(255,255,255,.06)}
+  .device .top i{width:12px;height:12px;border-radius:50%;background:#3b3757;display:block}
+  .device .top .url{margin-left:14px;flex:1;max-width:360px;height:26px;border-radius:8px;background:#2d2a46;color:rgba(255,255,255,.62);font:500 14px/26px Inter;padding:0 12px}
+  .vp{position:absolute;left:0;right:0;top:44px;bottom:0;overflow:hidden;background:#fff}
+  .vp img{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+  .ring{position:absolute;border-radius:14px;border:3px solid var(--pl);box-shadow:0 0 0 9999px rgba(10,8,28,.42),0 0 28px 4px rgba(120,96,255,.65);pointer-events:none}
+  .lbl{position:absolute;white-space:nowrap;font:700 22px/1 Inter;color:#14112a;background:#fff;padding:12px 18px;border-radius:12px;box-shadow:0 14px 34px -10px rgba(0,0,0,.55)}
+  .lbl b{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--p);margin-right:10px;vertical-align:1px}
+  .cursor{position:absolute;width:34px;height:34px;pointer-events:none;filter:drop-shadow(0 4px 8px rgba(0,0,0,.45))}
+  .ripple{position:absolute;border-radius:50%;border:3px solid #fff;pointer-events:none}
+  .hero{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .hero .logo{border-radius:28%;box-shadow:0 30px 80px -20px var(--pg);object-fit:cover;display:grid;place-items:center;background:var(--p);color:#fff;font:800 64px/1 'Bricolage Grotesque'}
+  .hero .kick{font:700 30px/1 'Bricolage Grotesque';letter-spacing:.01em;margin-top:28px;opacity:.9}
+  .hero h1{font-family:'Bricolage Grotesque';font-weight:800;letter-spacing:-.025em;line-height:1.02;margin-top:22px}
+  .hero h1 .w{display:inline-block;white-space:pre}
+  .hero p{color:rgba(255,255,255,.78);font-weight:500;margin-top:24px;line-height:1.4}
+  .cta{display:inline-block;margin-top:40px;font:800 30px/1 Inter;padding:24px 40px;border-radius:16px;background:#fff;color:var(--pd);position:relative;overflow:hidden}
+  .cta .sh{position:absolute;top:0;bottom:0;width:70px;background:linear-gradient(90deg,transparent,var(--pg),transparent);transform:skewX(-20deg)}
+</style></head>
+<body><div id="stage"><div class="bg"></div><div class="glow"></div><div class="grid"></div></div>
+<script>
+const Q = new URLSearchParams(location.search), W = +(Q.get("w") || 1920), H = +(Q.get("h") || 1080);
+const stage = document.getElementById("stage"); stage.style.width = W + "px"; stage.style.height = H + "px";
+const LAND = W / H > 1.3, PORT = H / W > 1.3, U = Math.min(W, H) / 1080; // U: type scale
+const TR = 0.7; // scene overlap (transition) in seconds
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), lerp = (a, b, k) => a + (b - a) * k;
+const eio = (k) => (k = clamp(k), k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2); // ease in-out cubic
+const eout = (k) => 1 - Math.pow(1 - clamp(k), 3), expo = (k) => (k = clamp(k), k === 1 ? 1 : 1 - Math.pow(2, -10 * k));
+let SB, scenes = [], DURATION = 0;
+
+// ---------- layout per format ----------
+function layout() {
+  if (LAND) return { cap: { x: W * .065, y: H * .18, w: W * .30, h: H * .64 }, dev: { x: W * .395, y: H * .12, w: W * .565, h: H * .76 }, h2: 66, p: 26 };
+  if (PORT) return { cap: { x: W * .08, y: H * .1, w: W * .84, h: H * .22 }, dev: { x: W * .05, y: H * .36, w: W * .9, h: H * .5 }, h2: 74, p: 32 };
+  return { cap: { x: W * .08, y: H * .06, w: W * .84, h: H * .25 }, dev: { x: W * .07, y: H * .34, w: W * .86, h: H * .6 }, h2: 60, p: 26 };
+}
+const L = layout();
+
+function words(el, text, key) { // headline split into words; an optional key phrase is coloured
+  el.innerHTML = ""; String(text).split(" ").forEach((w, i, a) => { const s = document.createElement("span"); s.className = "w" + (key && key.includes(w) ? " key" : ""); s.textContent = w + (i < a.length - 1 ? " " : ""); el.appendChild(s); });
+}
+
+// brand colour helpers (hex in, CSS colours out)
+const rgb = (h) => { const n = parseInt(String(h || "#6040ff").replace("#", "").replace(/^(.)(.)(.)$/, "$1$1$2$2$3$3"), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const mixc = (h, w, k) => { const a = rgb(h), b = rgb(w); return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(",")})`; };
+function setup(sb) {
+  SB = sb; const c = sb.project.colors = { primary: "#6040ff", accent: "#ff8040", ...(sb.project.colors || {}) }; let t0 = 0;
+  c.bg = c.bg || mixc(c.primary, "#05040c", .86); c.bg2 = c.bg2 || mixc(c.primary, "#0b0a18", .74);
+  const st = stage.style; st.setProperty("--p", c.primary); st.setProperty("--a", c.accent || c.secondary || c.primary);
+  st.setProperty("--pl", mixc(c.primary, "#ffffff", .42)); st.setProperty("--pd", mixc(c.primary, "#000000", .35)); st.setProperty("--pg", `rgba(${rgb(c.primary).join(",")},.55)`);
+  for (const sc of sb.scenes) {
+    const el = document.createElement("div"); el.className = "scene"; stage.appendChild(el);
+    const S = { ...sc, el, start: t0 }; t0 += sc.dur - TR; scenes.push(S);
+    if (sc.kind === "intro" || sc.kind === "outro") {
+      el.innerHTML = `<div class="hero">${sb.project.logo ? `<img class="logo" src="${sb.project.logo}" alt="">` : `<div class="logo">${String(sb.project.name || "?").trim().charAt(0).toUpperCase()}</div>`}<div class="kick"></div><h1></h1><p></p>${sc.cta ? `<div class="cta"><span class="t"></span><span class="sh"></span></div>` : ""}</div>`;
+      const lg = el.querySelector(".logo"), sz = (sc.kind === "intro" ? 150 : 120) * U; lg.style.width = lg.style.height = sz + "px";
+      el.querySelector(".kick").textContent = sc.kind === "intro" ? sb.project.name : sb.project.name;
+      const h1 = el.querySelector("h1"); h1.style.fontSize = (LAND ? 92 : PORT ? 96 : 84) * U + "px"; h1.style.maxWidth = (LAND ? W * .7 : W * .86) + "px"; words(h1, sc.headline, sc.key);
+      const p = el.querySelector("p"); p.textContent = sc.sub || ""; p.style.fontSize = (LAND ? 30 : 36) * U + "px"; p.style.maxWidth = (LAND ? W * .55 : W * .82) + "px";
+      if (sc.cta) { el.querySelector(".cta .t").textContent = sc.cta; el.querySelector(".cta").style.fontSize = 30 * U + "px"; }
+      S.parts = { lg, kick: el.querySelector(".kick"), h1, p, cta: el.querySelector(".cta") };
+      continue;
+    }
+    // a screenshot scene: caption + device with the real screenshot inside
+    const cap = document.createElement("div"); cap.className = "cap"; Object.assign(cap.style, { left: L.cap.x + "px", top: L.cap.y + "px", width: L.cap.w + "px", height: L.cap.h + "px", alignItems: LAND ? "flex-start" : "center", textAlign: LAND ? "left" : "center" });
+    cap.innerHTML = `<div class="bar"></div><h2></h2><p></p>`; el.appendChild(cap);
+    const bar = cap.querySelector(".bar"); bar.style.width = 90 * U + "px"; bar.style.marginBottom = 26 * U + "px";
+    const h2 = cap.querySelector("h2"); h2.style.fontSize = L.h2 * U + "px"; words(h2, sc.caption, sc.key);
+    const p = cap.querySelector("p"); p.textContent = sc.sub || ""; p.style.fontSize = L.p * U + "px"; p.style.marginTop = 20 * U + "px";
+    const dev = document.createElement("div"); dev.className = "device"; Object.assign(dev.style, { left: L.dev.x + "px", top: L.dev.y + "px", width: L.dev.w + "px", height: L.dev.h + "px" });
+    dev.innerHTML = `<div class="top"><i></i><i></i><i></i><div class="url">${sb.project.url || ""}</div></div><div class="vp"><img src="${sc.shot}" width="${sc.w}" height="${sc.h}" alt=""></div>`; el.appendChild(dev);
+    const vp = dev.querySelector(".vp"), img = vp.querySelector("img");
+    const marks = (sc.marks || []).map((m) => { const r = document.createElement("div"); r.className = "ring"; vp.appendChild(r); const lb = document.createElement("div"); lb.className = "lbl"; lb.innerHTML = `<b></b>${m.label}`; lb.style.fontSize = (PORT ? 26 : 22) * U + "px"; vp.appendChild(lb); return { ...m, r, lb }; });
+    const cur = document.createElement("div"); cur.className = "cursor"; cur.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M4 2l16 9-7 1.6L9.6 20z" fill="#fff" stroke="#14112a" stroke-width="1.4" stroke-linejoin="round"/></svg>`; vp.appendChild(cur);
+    const rip = document.createElement("div"); rip.className = "ripple"; vp.appendChild(rip);
+    S.parts = { cap, bar, h2, p, dev, vp, img, marks, cur, rip, vpw: L.dev.w, vph: L.dev.h - 44 };
+  }
+  DURATION = t0 + TR; window.DURATION = DURATION;
+  return { duration: DURATION, scenes: scenes.map((s) => ({ id: s.id, start: +s.start.toFixed(2), dur: s.dur })) };
+}
+
+// camera: the screenshot box [x,y,w,h] (in % of the image) that should fill the viewport at time lt
+function camAt(sc, lt) {
+  const K = sc.cam; let i = 0; while (i < K.length - 1 && lt > K[i + 1].t) i++;
+  const a = K[i], b = K[Math.min(i + 1, K.length - 1)], k = b.t > a.t ? eio((lt - a.t) / (b.t - a.t)) : 0;
+  return a.box.map((v, j) => lerp(v, b.box[j], k));
+}
+function transform(sc, box) { // scale and offset so the box fits the viewport (contain), never showing past the image edges
+  const P = sc.parts, iw = sc.w, ih = sc.h, bx = box[0] / 100 * iw, by = box[1] / 100 * ih, bw = box[2] / 100 * iw, bh = box[3] / 100 * ih;
+  let s = Math.min(P.vpw / bw, P.vph / bh); s = Math.max(s, Math.max(P.vpw / iw, P.vph / ih)); // always cover the viewport
+  let ox = P.vpw / 2 - (bx + bw / 2) * s, oy = P.vph / 2 - (by + bh / 2) * s;
+  ox = Math.min(0, Math.max(P.vpw - iw * s, ox)); oy = Math.min(0, Math.max(P.vph - ih * s, oy));
+  return { s, ox, oy };
+}
+
+function seek(t) {
+  // background: slow drifting light, never frozen
+  const c = SB.project.colors, a1 = t * .11, a2 = t * .07;
+  stage.querySelector(".bg").style.background = `radial-gradient(60% 60% at ${50 + 30 * Math.sin(a1)}% ${40 + 20 * Math.cos(a1 * 1.3)}%, rgba(${rgb(c.primary).join(",")},.42), transparent 70%), radial-gradient(50% 50% at ${30 + 25 * Math.cos(a2)}% ${80 + 15 * Math.sin(a2)}%, rgba(${rgb(c.accent || c.secondary).join(",")},.16), transparent 70%), linear-gradient(160deg, ${c.bg2}, ${c.bg})`;
+  const g = stage.querySelector(".grid"); const gs = 64 * U; g.style.backgroundSize = `${gs}px ${gs}px`; g.style.backgroundPosition = `${(t * 6) % gs}px ${(t * 3) % gs}px`;
+  for (const sc of scenes) {
+    const lt = t - sc.start, on = lt > -0.01 && lt < sc.dur;
+    sc.el.style.display = on ? "block" : "none"; if (!on) continue;
+    // the outgoing scene leaves in the first part of the overlap, the incoming one arrives in the second part (no ghosting)
+    const fin = eout((lt - TR * .35) / (TR * .65)), fout = sc === scenes[scenes.length - 1] ? 1 : 1 - eio((lt - (sc.dur - TR)) / (TR * .55));
+    const vis = Math.min(sc === scenes[0] ? 1 : fin, fout);
+    const P = sc.parts;
+    if (sc.kind === "intro" || sc.kind === "outro") {
+      sc.el.style.opacity = vis; sc.el.style.filter = `blur(${(1 - vis) * 8}px)`;
+      const lgk = expo(lt / .9); P.lg.style.transform = `scale(${lerp(.6, 1, lgk)}) rotate(${lerp(-8, 0, lgk)}deg)`; P.lg.style.opacity = clamp(lt / .4);
+      P.kick.style.opacity = clamp((lt - .5) / .5); P.kick.style.transform = `translateY(${lerp(14, 0, eout((lt - .5) / .6))}px)`;
+      [...P.h1.children].forEach((w, i) => { const k = eout((lt - .8 - i * .09) / .55); w.style.opacity = k; w.style.transform = `translateY(${lerp(40, 0, k) * U}px)`; w.style.filter = `blur(${(1 - k) * 10}px)`; });
+      const pk = eout((lt - 1.7) / .6); P.p.style.opacity = pk; P.p.style.transform = `translateY(${lerp(16, 0, pk)}px)`;
+      if (P.cta) { const ck = expo((lt - 2.2) / .7); P.cta.style.opacity = clamp((lt - 2.2) / .3); P.cta.style.transform = `scale(${lerp(.85, 1, ck)})`; P.cta.querySelector(".sh").style.left = `${lerp(-30, 130, clamp((lt - 2.9) / 1.1))}%`; }
+      // gentle push-in for the whole hero
+      sc.el.querySelector(".hero").style.transform = `scale(${1 + lt * .008})`;
+      continue;
+    }
+    // caption: words rise in, the sub-line follows; the whole block drifts out on exit
+    sc.el.style.opacity = 1;
+    const cin = lt - TR * .4, cv = Math.min(1, fout);
+    P.cap.style.opacity = cv; P.cap.style.transform = `translateY(${(1 - fout) * -24 * U}px)`;
+    P.bar.style.transform = `scaleX(${eout(cin / .6)})`;
+    [...P.h2.children].forEach((w, i) => { const k = eout((cin - .1 - i * .07) / .5); w.style.opacity = k; w.style.transform = `translateY(${lerp(30, 0, k) * U}px)`; w.style.filter = `blur(${(1 - k) * 8}px)`; });
+    const pk = eout((cin - .6) / .5); P.p.style.opacity = pk; P.p.style.transform = `translateY(${lerp(12, 0, pk) * U}px)`;
+    // device: slides in from the right (from below on tall formats), out to the left
+    const dk = eout((lt - TR * .3) / .9), ox = LAND ? (1 - dk) * W * .18 - (1 - fout) * W * .12 : 0, oy = LAND ? 0 : (1 - dk) * H * .12 - (1 - fout) * H * .06;
+    P.dev.style.opacity = Math.min(clamp((lt - TR * .3) / .35), fout);
+    P.dev.style.transform = `translate(${ox}px,${oy}px) scale(${lerp(.94, 1, dk) * lerp(.96, 1, fout)}) perspective(1600px) rotateY(${LAND ? (1 - dk) * -10 : 0}deg)`;
+    P.dev.style.filter = `blur(${(1 - Math.min(dk, fout)) * 6}px)`;
+    // camera inside the device
+    const box = camAt(sc, lt), T = transform(sc, box);
+    P.img.style.transform = `translate(${T.ox}px,${T.oy}px) scale(${T.s})`;
+    // highlights: ring + spotlight + label, pointer and click for "click" marks
+    let curShown = false;
+    for (const m of P.marks) {
+      const k = eout((lt - m.t) / .45), out = 1 - eout((lt - m.end) / .35), a = Math.min(k, out);
+      const show = lt > m.t - .01 && lt < m.end + .4;
+      m.r.style.display = m.lb.style.display = show ? "block" : "none"; if (!show) continue;
+      const pad = 10, x = m.box[0] / 100 * sc.w * T.s + T.ox - pad, y = m.box[1] / 100 * sc.h * T.s + T.oy - pad, w = m.box[2] / 100 * sc.w * T.s + pad * 2, h = m.box[3] / 100 * sc.h * T.s + pad * 2;
+      const grow = lerp(1.08, 1, k);
+      Object.assign(m.r.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px", opacity: a, transform: `scale(${grow})` });
+      m.r.style.boxShadow = `0 0 0 9999px rgba(10,8,28,${.42 * a}),0 0 ${22 + 10 * Math.sin(lt * 4)}px 4px rgba(120,96,255,${.65 * a})`;
+      // label: below the ring if there is room, else above; kept inside the viewport
+      const lw = m.lb.offsetWidth, lh = m.lb.offsetHeight;
+      let lx = clamp(x + w / 2 - lw / 2, 14, P.vpw - lw - 14), ly = y + h + 14; if (ly + lh > P.vph - 14) ly = y - lh - 14; ly = clamp(ly, 14, P.vph - lh - 14);
+      Object.assign(m.lb.style, { left: lx + "px", top: ly + "px", opacity: a, transform: `translateY(${(1 - k) * 12}px)` });
+      if (m.click && lt < m.end) { // pointer glides to the target, clicks, ripple
+        curShown = true; const tx = x + w * .5, ty = y + h * .55, mk = eio((lt - m.t + .3) / .9);
+        const sx = tx + P.vpw * .22, sy = ty + P.vph * .25;
+        P.cur.style.display = "block"; P.cur.style.left = lerp(sx, tx, mk) + "px"; P.cur.style.top = lerp(sy, ty, mk) + "px";
+        const ck = (lt - m.t - .7) / .5, press = ck > 0 && ck < .25 ? .86 : 1; P.cur.style.transform = `scale(${press * U})`; P.cur.style.opacity = clamp((lt - m.t + .3) / .3);
+        if (ck > 0 && ck < 1) { const r = 10 + ck * 60; Object.assign(P.rip.style, { display: "block", left: tx - r + "px", top: ty - r + "px", width: r * 2 + "px", height: r * 2 + "px", opacity: 1 - ck }); } else P.rip.style.display = "none";
+      }
+    }
+    if (!curShown) { P.cur.style.display = "none"; P.rip.style.display = "none"; }
+  }
+}
+
+// quality check at the current frame: text that is cut off, outside the frame, or covering the device
+function check() {
+  const out = [], R = stage.getBoundingClientRect();
+  stage.querySelectorAll(".scene").forEach((el) => {
+    if (el.style.display === "none") return;
+    el.querySelectorAll("h1,h2,p,.lbl,.kick,.cta").forEach((t) => {
+      if (+getComputedStyle(t).opacity < .5 || !t.textContent.trim()) return;
+      const r = t.getBoundingClientRect();
+      if (r.left < R.left - 1 || r.right > R.right + 1 || r.top < R.top - 1 || r.bottom > R.bottom + 1) out.push(`outside the frame: "${t.textContent.slice(0, 40)}"`);
+      if (t.scrollWidth > t.clientWidth + 2 && getComputedStyle(t).whiteSpace === "nowrap") out.push(`cut off: "${t.textContent.slice(0, 40)}"`);
+    });
+    const cap = el.querySelector(".cap"), dev = el.querySelector(".device");
+    if (cap && dev && +getComputedStyle(cap).opacity > .9 && +getComputedStyle(dev).opacity > .9) {
+      const a = cap.querySelector("p").getBoundingClientRect(), h = cap.querySelector("h2").getBoundingClientRect(), d = dev.getBoundingClientRect();
+      for (const r of [a, h]) if (r.right > d.left + 2 && r.left < d.right - 2 && r.bottom > d.top + 2 && r.top < d.bottom - 2) out.push("caption overlaps the screenshot");
+    }
+  });
+  return out;
+}
+async function ready() { await document.fonts.ready; await Promise.all([...document.images].map((i) => i.decode().catch(() => { throw new Error("a screenshot didn't load: " + i.src.slice(0, 120)); }))); return true; }
+window.setup = setup; window.seek = seek; window.check = check; window.ready = ready;
+</script></body></html>
