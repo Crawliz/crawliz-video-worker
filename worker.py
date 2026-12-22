@@ -29,10 +29,8 @@ SINGLE_SECONDS = 8.0     # a one-slide post becomes a short 8 s reel
 XFADE = 0.45             # transition length
 BUDGET_SECONDS = int(os.environ.get("BUDGET_SECONDS", "480"))  # stop taking new jobs after ~8 minutes
 
-# CC0 1.0 public domain tracks from FreePD.com (free for commercial use, no credit needed).
-MUSIC = ["City Sunshine", "Advertime", "Celebration", "Adding the Sun", "And Here We Go",
-         "Be Jammin", "Backbeat", "Connecting Rainbows", "Bollywood Groove", "Busybody"]
-MUSIC_SOURCES = ["https://freepd.com/music/{}.mp3", "https://a.ocv.me/pub/stuff/music/freepd/{}.mp3"]
+# Music comes from Crawliz's own music library (table music_tracks, files in Crawliz storage): the server picks a track
+# per video and sends {"url", "name", "source"}. (The old FreePD links stopped working on 22 Dec 2026: 404/403.)
 TRANSITIONS = ["fade", "smoothleft", "slideleft", "circleopen", "smoothup", "fadeblack", "wipeleft"]
 
 
@@ -91,21 +89,18 @@ def upload(slot, path, ctype):
 
 
 # ---------- making the reel ----------
-def pick_music(workdir, seed, avoid=()):
-    names = MUSIC[:]
-    random.Random(seed).shuffle(names)
-    names = [n for n in names if n not in set(avoid)] + [n for n in names if n in set(avoid)]  # fresh tracks first
-    for name in names[:5]:
-        for src in MUSIC_SOURCES:
-            url = src.format(urllib.parse.quote(name))
-            dest = os.path.join(workdir, "music.mp3")
-            try:
-                fetch(url, dest, timeout=30)
-                if os.path.getsize(dest) > 100_000:
-                    log("music:", name)
-                    return dest, name
-            except Exception as e:  # try the next track / mirror
-                log("music unavailable:", name, str(e)[:80])
+def pick_music(workdir, track):
+    """Downloads the library track the server picked. None = no library track: render.py generates music instead."""
+    if not track or not track.get("url"):
+        return None, None
+    dest = os.path.join(workdir, "music" + (os.path.splitext(urllib.parse.urlparse(track["url"]).path)[1] or ".mp3"))
+    try:
+        fetch(track["url"], dest, timeout=60)
+        if os.path.getsize(dest) > 100_000:
+            log("music:", track.get("name"))
+            return dest, track.get("name")
+    except Exception as e:
+        log("music unavailable:", track.get("name"), str(e)[:80])
     return None, None
 
 
@@ -244,9 +239,9 @@ def do_job(r):
             voice_files = []
             for i, v in enumerate(spec["voice"]):
                 voice_files.append(fetch(v["url"], os.path.join(work, f"v{i}.wav"), timeout=120) if v and v.get("url") else None)
-        music_file, music_name = pick_music(work, seed, r.get("avoid_music") or [])
+        music_file, music_name = pick_music(work, r.get("music"))
         checks = render_reel(spec, out, cover, seed=seed, log=log, voice_files=voice_files, music_file=music_file,
-                             music_name=f"{music_name} (FreePD, CC0)" if music_name else None)
+                             music_name=f"{music_name} ({(r.get('music') or {}).get('source', 'library')})" if music_name else None)
         checks = {**checks, **{k: v for k, v in probe(out).items() if k != "duration"}}
         problems = []
         land = spec.get("aspect") == "16:9"

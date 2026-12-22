@@ -10,4 +10,4 @@ Makes Crawliz reels on GitHub Actions (free for public repositories).
 
 - **showcase**: a product's real, analysed screenshots become a 9:16 product video (motion/showcase.html): the camera moves to the parts that matter, highlights with labels, pointer clicks, word-by-word captions, intro and outro in the brand's colours, sound effects (sfx.py). The storyboard comes from the Crawliz server.
 
-Music: CC0 1.0 public domain tracks from https://freepd.com (free for commercial use, no attribution required), a different one per video (never one the brand heard in its last 4 videos). If no track can be downloaded, music.py generates one so a video is never silent.
+Music: a track from Crawliz's own music library (table music_tracks, files in Crawliz storage), picked by the server per video (the storyboard's mood if possible, never one the brand heard in its last 4 videos). If the library is empty or the download fails, music.py generates music so a video is never silent. (The old FreePD links stopped working on 22 Dec 2026.)
