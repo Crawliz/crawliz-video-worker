@@ -199,5 +199,33 @@ function check() {
   return out;
 }
 async function ready() { await document.fonts.ready; await Promise.all([...document.images].map((i) => i.decode().catch(() => { throw new Error("a screenshot didn't load: " + i.src.slice(0, 120)); }))); return true; }
-window.setup = setup; window.seek = seek; window.check = check; window.ready = ready;
+// the reel's COVER (what people see in the profile grid): the video's hook in big words over its first real screen,
+// all inside the middle 3:4 that Instagram's grid shows. Never the brand intro card (24 Dec 2026: covers all looked the same).
+function cover() {
+  const shot = scenes.find((s) => s.parts && s.parts.cap), intro = scenes.find((s) => s.kind === "intro");
+  let hook = String(SB.hook || "").trim();
+  const tag = String(SB.project.tagline || "").trim().toLowerCase();
+  if (!hook || hook.toLowerCase() === tag) hook = (shot && shot.caption) || (intro && intro.headline) || SB.project.name || "";
+  if (shot) seek(shot.start + Math.min(shot.dur * .55, Math.max(TR + 1.6, (shot.marks?.[0]?.t ?? 1.6) + .6))); else seek(2.2);
+  for (const sc of scenes) sc.el.style.display = sc === shot ? "block" : "none";
+  if (shot) {
+    const P = shot.parts; P.cap.style.display = "none";
+    P.dev.style.opacity = 1; P.dev.style.filter = "none";
+    if (PORT) { P.dev.style.top = H * .385 + "px"; P.dev.style.height = H * .47 + "px"; }
+    P.dev.style.transform = `perspective(1800px) rotateX(${PORT ? 8 : 0}deg) rotateZ(${PORT ? -2 : 0}deg)`;
+  }
+  const box = document.createElement("div"); box.className = "cover";
+  const top = PORT ? .14 : LAND ? .14 : .08, maxH = PORT ? .23 : LAND ? .72 : .26;
+  Object.assign(box.style, { position: "absolute", left: (LAND ? W * .06 : W * .07) + "px", width: (LAND ? W * .33 : W * .86) + "px", top: H * top + "px", textAlign: LAND ? "left" : "center", zIndex: 5 });
+  box.innerHTML = `<div class="ck"></div><h1></h1>`;
+  const ck = box.querySelector(".ck"); ck.textContent = SB.project.name || "";
+  Object.assign(ck.style, { display: "inline-block", font: `800 ${30 * U}px/1 'Bricolage Grotesque'`, padding: `${12 * U}px ${22 * U}px`, borderRadius: 999 * U + "px", background: "var(--p)", color: "#fff", marginBottom: 22 * U + "px" });
+  const h1 = box.querySelector("h1"); words(h1, hook, SB.hook_key || "");
+  Object.assign(h1.style, { fontFamily: "'Bricolage Grotesque',Inter,sans-serif", fontWeight: 800, letterSpacing: "-.025em", lineHeight: 1.02, color: "#fff", textShadow: "0 6px 30px rgba(0,0,0,.45)" });
+  stage.appendChild(box);
+  let fs = (PORT ? 124 : LAND ? 96 : 104) * U; h1.style.fontSize = fs + "px";
+  while (box.offsetHeight > H * maxH && fs > 54 * U) { fs -= 4 * U; h1.style.fontSize = fs + "px"; }
+  return { hook, font: Math.round(fs / U), height: Math.round(box.offsetHeight) };
+}
+window.setup = setup; window.seek = seek; window.check = check; window.ready = ready; window.cover = cover;
 </script></body></html>

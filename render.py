@@ -71,7 +71,10 @@ def render_reel(spec, out_mp4, out_cover, seed=0, log=print, voice_files=None, m
     with sync_playwright() as p:
         b, page, meta = _open(p, spec, vw, vh)
         dur = float(meta["duration"])
-        page.evaluate("(t) => window.seek(t)", min(dur - 0.1, 2.2))   # cover: the first headline has landed
+        if spec.get("engine") == "showcase":   # cover: the video's hook over its first real screen (never the brand intro card)
+            meta["cover"] = page.evaluate("() => window.cover()")
+        else:
+            page.evaluate("(t) => window.seek(t)", min(dur - 0.1, 2.2))   # cover: the first headline has landed
         page.screenshot(path=out_cover, type="jpeg", quality=90)
         b.close()
     frames = int(round(dur * FPS))
