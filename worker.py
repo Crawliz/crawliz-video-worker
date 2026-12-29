@@ -224,6 +224,19 @@ def do_job(r):
         post = r.get("post") or {}
         out, cover = os.path.join(work, "reel.mp4"), os.path.join(work, "cover.jpg")
         spec = r.get("reel")
+        if spec and spec.get("engine") == "clip":   # a reel from the customer's own phone video
+            from clip import render_clip
+            src = fetch(spec["src"], os.path.join(work, "in" + (os.path.splitext(urllib.parse.urlparse(spec["src"]).path)[1] or ".mp4")), timeout=300)
+            music_file, music_name = pick_music(work, r.get("music"))
+            checks = render_clip(src, spec, out, cover, music_file=music_file, log=log)
+            if music_name: checks["music"] = f"{music_name} ({(r.get('music') or {}).get('source', 'library')})"
+            checks = {**checks, **{k: v for k, v in probe(out).items() if k != "duration"}}
+            problems = [p for p, bad in (("wrong size", (checks["width"], checks["height"]) != (W, H)), ("not H.264", checks["codec"] != "h264"), ("no sound", not checks["has_audio"]), ("file is too large", checks["bytes"] > 95 * 1024 * 1024)) if bad]
+            if problems: raise RuntimeError("the reel failed its checks: " + "; ".join(problems))
+            checks["ok"] = True
+            upload(r["upload"]["video"], out, "video/mp4"); upload(r["upload"]["cover"], cover, "image/jpeg")
+            api({"action": "done", "job_id": job["id"], "ok": True, "checks": checks}); log("done", job["id"], f"{checks['duration']:.1f}s clip")
+            return
         if not spec or not (spec.get("slides") or (spec.get("engine") == "showcase" and (spec.get("storyboard") or {}).get("scenes"))):
             raise RuntimeError("the server sent nothing to animate for this video")
         from render import render_reel
