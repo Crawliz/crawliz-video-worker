@@ -37,11 +37,19 @@ def _overlays(spec, tmp):
     c = (spec.get("brand") or {}).get("colors") or {}
     primary = c.get("primary") or "#6040ff"
     hook, cta = html.escape(spec.get("hook") or ""), html.escape(spec.get("cta") or "")
+    logo = (spec.get("brand") or {}).get("logo") or ""
+    # AI-made clips (Muse): the brand's real logo and a "Made with AI" tag stay on screen the whole time (India's AI-content rules)
+    mark = ""
+    if spec.get("ai"):
+        mark = '<div class="mark">' + (f'<img src="{html.escape(logo)}" onerror="this.remove()">' if logo.startswith("http") else "") + '<span>Made with AI</span></div>' 
     page_html = lambda body: f"""<html><head><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@800&family=Inter:wght@700&display=block" rel="stylesheet">
 <style>html,body{{margin:0;background:transparent}}#s{{position:relative;width:{W}px;height:{H}px}}
 .hook{{position:absolute;left:70px;right:70px;top:300px;text-align:center}}
 .hook span{{display:inline;font:800 92px/1.12 'Bricolage Grotesque',Inter,sans-serif;color:#fff;background:rgba(10,8,24,.72);box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:6px 22px;border-radius:18px;letter-spacing:-.02em}}
 .cta{{position:absolute;left:0;right:0;bottom:330px;text-align:center}}
+.mark{{position:absolute;left:60px;top:110px;display:flex;align-items:center;gap:18px}}
+.mark img{{width:88px;height:88px;border-radius:50%;object-fit:cover;background:#fff;border:4px solid #fff;box-shadow:0 8px 24px rgba(0,0,0,.3)}}
+.mark span{{font:700 30px/1 Inter,sans-serif;color:#fff;background:rgba(10,8,24,.62);padding:14px 22px;border-radius:999px}}
 .cta span{{display:inline-block;font:700 46px/1 Inter,sans-serif;color:#fff;background:{primary};padding:28px 44px;border-radius:999px;box-shadow:0 18px 40px rgba(0,0,0,.35)}}</style></head>
 <body><div id="s">{body}</div></body></html>"""
     out = {}
@@ -49,8 +57,8 @@ def _overlays(spec, tmp):
         exe = next((x for x in (os.environ.get("CHROME_PATH"), "/usr/bin/google-chrome", "/usr/bin/chromium") if x and os.path.exists(x)), None)
         b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
         pg = b.new_page(viewport={"width": W, "height": H})
-        for name, body in (("hook", f'<div class="hook"><span>{hook}</span></div>' if hook else ""), ("cta", f'<div class="cta"><span>{cta}</span></div>' if cta else "")):
-            pg.set_content(page_html(body)); pg.evaluate("() => document.fonts.ready"); pg.wait_for_timeout(300)
+        for name, body in (("hook", f'<div class="hook"><span>{hook}</span></div>' if hook else ""), ("cta", f'<div class="cta"><span>{cta}</span></div>' if cta else ""), ("mark", mark)):
+            pg.set_content(page_html(body)); pg.evaluate("() => document.fonts.ready"); pg.wait_for_timeout(300 if name != "mark" else 1500)
             path = os.path.join(tmp, f"{name}.png"); pg.screenshot(path=path, omit_background=True); out[name] = path
         b.close()
     return out
@@ -72,14 +80,14 @@ def render_clip(src, spec, out_mp4, out_cover, music_file=None, log=print):
         vf = (f"[0:v]trim=start={start}:duration={dur},setpts=PTS-STARTPTS,fps={FPS},split[a][b];"
               f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,eq=brightness=-0.12[bg];"
               f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[base]")
-    vf += f";[base][1:v]overlay=0:0:enable='lt(t,3.2)'[v1];[v1][2:v]overlay=0:0:enable='gt(t,{max(0, dur - 2.5):.2f})'[v]"
+    vf += f";[base][1:v]overlay=0:0:enable='lt(t,3.2)'[v1];[v1][2:v]overlay=0:0:enable='gt(t,{max(0, dur - 2.5):.2f})'[v2];[v2][4:v]overlay=0:0[v]"
     # sound: their own sound with music quietly underneath; music alone when the clip is silent
     label = os.path.basename(music_file) if music_file else None
     if not music_file:
         music_file = os.path.join(tmp, "music.wav")
         m = make_music(dur + 1, music_file, bpm=104, seed=int(start * 1000) % 97)
         label = f"Crawliz original ({m['key']} major, 104 BPM)"
-    inputs = ["-i", src, "-loop", "1", "-i", ov["hook"], "-loop", "1", "-i", ov["cta"], "-stream_loop", "-1", "-i", music_file]
+    inputs = ["-i", src, "-loop", "1", "-i", ov["hook"], "-loop", "1", "-i", ov["cta"], "-stream_loop", "-1", "-i", music_file, "-loop", "1", "-i", ov["mark"]]
     fade = f"afade=t=in:d=0.6,afade=t=out:st={max(0, dur - 1.2):.2f}:d=1.2"
     if info["audio"]:
         af = (f"[0:a]atrim=start={start}:duration={dur},asetpts=PTS-STARTPTS,aresample=44100[own];"
