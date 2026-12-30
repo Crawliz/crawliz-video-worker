@@ -31,34 +31,75 @@ def _probe(path):
     return {"duration": float(out["format"].get("duration", 0)), "w": w, "h": h, "audio": a is not None}
 
 
+END = 2.4  # seconds of end card after the clip (call to action, logo, website)
+
+
+def _chunks(words):
+    """caption pieces: 1-3 words, broken at pauses, each shown while it is said"""
+    out, cur = [], []
+    for w in words or []:
+        if cur and (len(cur) >= 3 or w["s"] - cur[-1]["e"] > 0.35 or len(" ".join(x["w"] for x in cur + [w])) > 20):
+            out.append(cur); cur = []
+        cur.append(w)
+    if cur: out.append(cur)
+    res = []
+    for i, c in enumerate(out):
+        s, e = c[0]["s"], c[-1]["e"]
+        if i + 1 < len(out) and out[i + 1][0]["s"] - e < 0.3: e = out[i + 1][0]["s"]
+        res.append({"text": " ".join(x["w"] for x in c), "s": max(0.0, s), "e": max(s + 0.25, e)})
+    return res
+
+
 def _overlays(spec, tmp):
-    """hook (top) and call-to-action (bottom) as transparent 1080x1920 PNGs, drawn in a browser in the brand's colours"""
+    """everything drawn on top, as transparent 1080x1920 PNGs drawn in a browser in the brand's colours:
+    hook, brand mark, captions, end card and the cover design"""
     from playwright.sync_api import sync_playwright
     c = (spec.get("brand") or {}).get("colors") or {}
     primary = c.get("primary") or "#6040ff"
-    hook, cta = html.escape(spec.get("hook") or ""), html.escape(spec.get("cta") or "")
+    hook, cta = html.escape(spec.get("hook") or ""), html.escape(spec.get("cta") or "Follow for more")
+    site = html.escape(spec.get("site") or "")
+    brand = html.escape((spec.get("brand") or {}).get("name") or "")
     logo = (spec.get("brand") or {}).get("logo") or ""
-    # AI-made clips (Muse): the brand's real logo and a "Made with AI" tag stay on screen the whole time (India's AI-content rules)
-    mark = ""
-    if spec.get("ai"):
-        mark = '<div class="mark">' + (f'<img src="{html.escape(logo)}" onerror="this.remove()">' if logo.startswith("http") else "") + '<span>Made with AI</span></div>' 
-    page_html = lambda body: f"""<html><head><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@800&family=Inter:wght@700&display=block" rel="stylesheet">
-<style>html,body{{margin:0;background:transparent}}#s{{position:relative;width:{W}px;height:{H}px}}
+    talk = bool(spec.get("talk"))
+    logo_img = (lambda cls: f'<img class="{cls}" src="{html.escape(logo)}" onerror="this.remove()">' if logo.startswith("http") else "")
+    page_html = lambda body: f"""<html><head><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@800&family=Inter:wght@700;800&display=block" rel="stylesheet">
+<style>html,body{{margin:0;background:transparent}}#s{{position:relative;width:{W}px;height:{H}px;overflow:hidden}}
 .hook{{position:absolute;left:70px;right:70px;top:300px;text-align:center}}
+.talk .hook{{top:auto;bottom:640px}}
 .hook span{{display:inline;font:800 92px/1.12 'Bricolage Grotesque',Inter,sans-serif;color:#fff;background:rgba(10,8,24,.72);box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:6px 22px;border-radius:18px;letter-spacing:-.02em}}
-.cta{{position:absolute;left:0;right:0;bottom:330px;text-align:center}}
+.talk .hook span{{font-size:76px;background:{primary}}}
+.cap{{position:absolute;left:60px;right:60px;bottom:440px;text-align:center;font:800 68px/1.15 Inter,sans-serif;color:#fff;letter-spacing:-.01em;
+  -webkit-text-stroke:10px rgba(0,0,0,.85);paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.45)}}
 .mark{{position:absolute;left:60px;top:110px;display:flex;align-items:center;gap:18px}}
 .mark img{{width:88px;height:88px;border-radius:50%;object-fit:cover;background:#fff;border:4px solid #fff;box-shadow:0 8px 24px rgba(0,0,0,.3)}}
 .mark span{{font:700 30px/1 Inter,sans-serif;color:#fff;background:rgba(10,8,24,.62);padding:14px 22px;border-radius:999px}}
-.cta span{{display:inline-block;font:700 46px/1 Inter,sans-serif;color:#fff;background:{primary};padding:28px 44px;border-radius:999px;box-shadow:0 18px 40px rgba(0,0,0,.35)}}</style></head>
-<body><div id="s">{body}</div></body></html>"""
-    out = {}
+.end{{position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,8,24,.55),rgba(10,8,24,.88));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;text-align:center}}
+.end .lg{{width:230px;height:230px;border-radius:50%;object-fit:cover;background:#fff;border:8px solid #fff;box-shadow:0 20px 60px rgba(0,0,0,.4)}}
+.end .bn{{font:800 64px/1 'Bricolage Grotesque',Inter,sans-serif;color:#fff}}
+.end .ct{{font:800 62px/1.1 Inter,sans-serif;color:#fff;background:{primary};padding:38px 60px;border-radius:999px;max-width:900px;box-shadow:0 24px 60px rgba(0,0,0,.4)}}
+.end .st{{font:700 44px/1 Inter,sans-serif;color:rgba(255,255,255,.92)}}
+.cov{{position:absolute;left:60px;right:60px;bottom:330px;text-align:left}}
+.cov span{{display:inline;font:800 108px/1.08 'Bricolage Grotesque',Inter,sans-serif;color:#fff;background:{primary};box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:8px 26px;border-radius:22px;letter-spacing:-.02em}}
+.covshade{{position:absolute;left:0;right:0;bottom:0;height:900px;background:linear-gradient(180deg,rgba(0,0,0,0),rgba(0,0,0,.55))}}
+.covlogo{{position:absolute;left:60px;top:300px;width:110px;height:110px;border-radius:50%;object-fit:cover;background:#fff;border:5px solid #fff;box-shadow:0 10px 30px rgba(0,0,0,.35)}}</style></head>
+<body><div id="s" class="{'talk' if talk else ''}">{body}</div></body></html>"""
+    mark = ""
+    if spec.get("ai"):
+        mark = '<div class="mark">' + logo_img("") + '<span>Made with AI</span></div>'
+    pieces = [("hook", f'<div class="hook"><span>{hook}</span></div>' if hook else ""), ("mark", mark),
+              ("end", f'<div class="end">{logo_img("lg")}<div class="bn">{brand}</div><div class="ct">{cta}</div>' + (f'<div class="st">{site}</div>' if site else "") + "</div>"),
+              ("cover", '<div class="covshade"></div>' + logo_img("covlogo") + (f'<div class="cov"><span>{hook}</span></div>' if hook else ""))]
+    caps = _chunks(spec.get("words"))
+    for i, ch in enumerate(caps):
+        pieces.append((f"cap{i}", f'<div class="cap">{html.escape(ch["text"])}</div>'))
+    out = {"caps": caps}
     with sync_playwright() as p:
         exe = next((x for x in (os.environ.get("CHROME_PATH"), "/usr/bin/google-chrome", "/usr/bin/chromium") if x and os.path.exists(x)), None)
         b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
         pg = b.new_page(viewport={"width": W, "height": H})
-        for name, body in (("hook", f'<div class="hook"><span>{hook}</span></div>' if hook else ""), ("cta", f'<div class="cta"><span>{cta}</span></div>' if cta else ""), ("mark", mark)):
-            pg.set_content(page_html(body)); pg.evaluate("() => document.fonts.ready"); pg.wait_for_timeout(300 if name != "mark" else 1500)
+        for name, body in pieces:
+            pg.set_content(page_html(body)); pg.evaluate("() => document.fonts.ready")
+            pg.wait_for_timeout(1500 if name in ("mark", "end", "cover") else 120)
             path = os.path.join(tmp, f"{name}.png"); pg.screenshot(path=path, omit_background=True); out[name] = path
         b.close()
     return out
@@ -69,35 +110,61 @@ def render_clip(src, spec, out_mp4, out_cover, music_file=None, log=print):
     info = _probe(src)
     if info["duration"] < 4:
         raise RuntimeError("the video is shorter than 4 seconds")
-    start = max(0.0, min(float(spec.get("start") or 0), info["duration"] - 4))
+    talk = bool(spec.get("talk"))
+    start = 0.0 if talk else max(0.0, min(float(spec.get("start") or 0), info["duration"] - 4))
     dur = max(4.0, min(float(spec.get("dur") or 15), 30.0, info["duration"] - start))
+    total = dur + END
     ov = _overlays(spec, tmp)
+    caps = ov["caps"]
     tall = info["h"] and info["w"] / info["h"] < 0.75
     # picture: a tall clip fills the frame; anything wider sits on a blurred, darkened copy of itself
+    fit = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1"
     if tall:
-        vf = f"[0:v]trim=start={start}:duration={dur},setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1[base]"
+        pic = lambda tag, extra="": f"[0:v]trim=start={start}:duration={dur},setpts=PTS-STARTPTS,{fit}{extra}[{tag}]"
     else:
-        vf = (f"[0:v]trim=start={start}:duration={dur},setpts=PTS-STARTPTS,fps={FPS},split[a][b];"
-              f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,eq=brightness=-0.12[bg];"
-              f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[base]")
-    vf += f";[base][1:v]overlay=0:0:enable='lt(t,3.2)'[v1];[v1][2:v]overlay=0:0:enable='gt(t,{max(0, dur - 2.5):.2f})'[v2];[v2][4:v]overlay=0:0[v]"
-    # sound: their own sound with music quietly underneath; music alone when the clip is silent
+        pic = lambda tag, extra="": (f"[0:v]trim=start={start}:duration={dur},setpts=PTS-STARTPTS,fps={FPS},split[a{tag}][b{tag}];"
+              f"[a{tag}]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,eq=brightness=-0.12[bg{tag}];"
+              f"[b{tag}]scale={W}:-2[fg{tag}];[bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{extra}[{tag}]")
+    # the last frame is held for the end card
+    vf = pic("base", f",tpad=stop_mode=clone:stop_duration={END}")
+    # inputs: 0 clip, 1 hook, 2 mark, 3 end card, 4 music, 5.. captions
+    vf += f";[base][1:v]overlay=0:0:enable='lt(t,2.8)'[v1];[v1][2:v]overlay=0:0:enable='lt(t,{dur:.2f})'[v2]"
+    last = "v2"
+    for i, ch in enumerate(caps):
+        if ch["s"] >= dur: break
+        # in a talking reel the hook sits above the captions; elsewhere captions start once the hook is gone if they'd collide
+        vf += f";[{last}][{5 + i}:v]overlay=0:0:enable='between(t,{ch['s']:.2f},{min(ch['e'], dur):.2f})'[c{i}]"; last = f"c{i}"
+    vf += f";[{last}][3:v]overlay=0:0:enable='gte(t,{dur:.2f})'[v]"
     label = os.path.basename(music_file) if music_file else None
-    if not music_file:
+    if not music_file and not talk:
         music_file = os.path.join(tmp, "music.wav")
-        m = make_music(dur + 1, music_file, bpm=104, seed=int(start * 1000) % 97)
+        m = make_music(total + 1, music_file, bpm=104, seed=int(start * 1000) % 97)
         label = f"Crawliz original ({m['key']} major, 104 BPM)"
-    inputs = ["-i", src, "-loop", "1", "-i", ov["hook"], "-loop", "1", "-i", ov["cta"], "-stream_loop", "-1", "-i", music_file, "-loop", "1", "-i", ov["mark"]]
-    fade = f"afade=t=in:d=0.6,afade=t=out:st={max(0, dur - 1.2):.2f}:d=1.2"
-    if info["audio"]:
-        af = (f"[0:a]atrim=start={start}:duration={dur},asetpts=PTS-STARTPTS,aresample=44100[own];"
-              f"[3:a]atrim=duration={dur},asetpts=PTS-STARTPTS,aresample=44100,volume=0.16[mus];[own][mus]amix=inputs=2:duration=first:normalize=0,{fade}[aout]")
+    if talk:
+        # a talking presenter: her voice alone, then a soft quiet end card (no music under the voice)
+        music_file = music_file or os.path.join(tmp, "silence.wav")
+        if not os.path.exists(music_file): _run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1", music_file])
+        label = "none (presenter's own voice)"
+    inputs = ["-i", src, "-loop", "1", "-i", ov["hook"], "-loop", "1", "-i", ov["mark"], "-loop", "1", "-i", ov["end"], "-stream_loop", "-1", "-i", music_file]
+    for i in range(len(caps)): inputs += ["-loop", "1", "-i", ov[f"cap{i}"]]
+    fade = f"afade=t=in:d=0.3,afade=t=out:st={max(0, total - 1.0):.2f}:d=1.0"
+    if info["audio"] and talk:
+        af = f"[0:a]atrim=start={start}:duration={dur},asetpts=PTS-STARTPTS,aresample=44100,apad=whole_dur={total:.2f},{fade}[aout]"
+    elif info["audio"]:
+        af = (f"[0:a]atrim=start={start}:duration={dur},asetpts=PTS-STARTPTS,aresample=44100,apad=whole_dur={total:.2f}[own];"
+              f"[4:a]atrim=duration={total:.2f},asetpts=PTS-STARTPTS,aresample=44100,volume=0.16[mus];[own][mus]amix=inputs=2:duration=first:normalize=0,{fade}[aout]")
     else:
-        af = f"[3:a]atrim=duration={dur},asetpts=PTS-STARTPTS,aresample=44100,volume=0.8,{fade}[aout]"
+        af = f"[4:a]atrim=duration={total:.2f},asetpts=PTS-STARTPTS,aresample=44100,volume=0.8,{fade}[aout]"
     _run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", vf + ";" + af, "-map", "[v]", "-map", "[aout]",
-          "-t", f"{dur:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
+          "-t", f"{total:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out_mp4])
-    # cover: an early frame with the hook on it (the grid shows the middle 3:4, where the hook sits)
-    _run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.9", "-i", out_mp4, "-frames:v", "1", "-q:v", "3", out_cover])
-    log(f"clip reel {dur:.1f}s from {start:.1f}s ({'tall' if tall else 'wide'} source, {'own sound + music' if info['audio'] else 'music'})")
-    return {"engine": "clip-v1", "duration": dur, "music": label, "voice": bool(info["audio"])}
+    # cover: the best frame (chosen by Claude from the contact sheet), with the hook big and the logo, inside the grid's middle 3:4
+    ct = spec.get("cover_t")
+    ct = min(max(0.3, float(ct)), dur - 0.2) if ct is not None else min(1.0, dur / 3)
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-loop", "1", "-i", ov["cover"], "-filter_complex",
+          pic("f").replace("[0:v]trim=start=" + str(start), f"[0:v]trim=start={start + ct:.2f}") + ";[f][1:v]overlay=0:0[o]", "-map", "[o]", "-frames:v", "1", "-q:v", "2", out_cover])
+    checks = {"engine": "clip-v2", "duration": round(total, 2), "music": label, "voice": bool(info["audio"]), "captions": len(caps), "end_card": True, "cover_t": round(ct, 2)}
+    if talk and not caps:
+        checks["warning"] = "talking reel without captions (no word timings)"
+    log(f"clip reel {dur:.1f}s + {END}s end card from {start:.1f}s ({'tall' if tall else 'wide'}, {len(caps)} captions, {label})")
+    return checks
