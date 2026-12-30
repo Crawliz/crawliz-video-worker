@@ -161,6 +161,17 @@ def render_clip(src, spec, out_mp4, out_cover, music_file=None, log=print):
     # cover: the best frame (chosen by Claude from the contact sheet), with the hook big and the logo, inside the grid's middle 3:4
     ct = spec.get("cover_t")
     ct = min(max(0.3, float(ct)), dur - 0.2) if ct is not None else min(1.0, dur / 3)
+    if spec.get("cover_src"):  # a presenter reel: its scene still (smiling, eyes open, same look as the video)
+        try:
+            import urllib.request
+            still = os.path.join(tmp, "cover_still.img")
+            urllib.request.urlretrieve(spec["cover_src"], still)
+            _run(["ffmpeg", "-y", "-loglevel", "error", "-i", still, "-loop", "1", "-i", ov["cover"], "-filter_complex",
+                  f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[f];[f][1:v]overlay=0:0[o]", "-map", "[o]", "-frames:v", "1", "-q:v", "2", out_cover])
+            log("cover from the scene still")
+            return {"engine": "clip-v2", "duration": round(total, 2), "music": label, "voice": bool(info["audio"]), "captions": len(caps), "end_card": True, "cover": "still"}
+        except Exception as e:
+            log(f"scene still unavailable ({e}); cover from a frame")
     _run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-loop", "1", "-i", ov["cover"], "-filter_complex",
           pic("f").replace("[0:v]trim=start=" + str(start), f"[0:v]trim=start={start + ct:.2f}") + ";[f][1:v]overlay=0:0[o]", "-map", "[o]", "-frames:v", "1", "-q:v", "2", out_cover])
     checks = {"engine": "clip-v2", "duration": round(total, 2), "music": label, "voice": bool(info["audio"]), "captions": len(caps), "end_card": True, "cover_t": round(ct, 2)}
