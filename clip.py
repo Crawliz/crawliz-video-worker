@@ -61,7 +61,8 @@ def _overlays(spec, tmp):
     brand = html.escape((spec.get("brand") or {}).get("name") or "")
     logo = (spec.get("brand") or {}).get("logo") or ""
     talk = bool(spec.get("talk"))
-    logo_img = (lambda cls: f'<img class="{cls}" src="{html.escape(logo)}" onerror="this.remove()">' if logo.startswith("http") else "")
+    # the customer's own logo only; with no logo, the brand name in plain text (a logo is never drawn or invented)
+    logo_img = (lambda cls: f'<img class="{cls}" src="{html.escape(logo)}" onerror="this.remove()">' if logo.startswith("http") else (f'<b class="{cls} nm">{brand}</b>' if brand and cls != "lg" else ""))
     page_html = lambda body: f"""<html><head><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@800&family=Inter:wght@700;800&display=block" rel="stylesheet">
 <style>html,body{{margin:0;background:transparent}}#s{{position:relative;width:{W}px;height:{H}px;overflow:hidden}}
 .hook{{position:absolute;left:70px;right:70px;top:300px;text-align:center}}
@@ -72,6 +73,7 @@ def _overlays(spec, tmp):
   -webkit-text-stroke:10px rgba(0,0,0,.85);paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.45)}}
 .mark{{position:absolute;left:60px;top:110px;display:flex;align-items:center;gap:18px}}
 .mark img{{width:88px;height:88px;border-radius:50%;object-fit:cover;background:#fff;border:4px solid #fff;box-shadow:0 8px 24px rgba(0,0,0,.3)}}
+.mark .nm,.covlogo.nm{{width:auto;height:auto;border:0;border-radius:999px;padding:14px 24px;font:800 32px/1 Inter,sans-serif;color:#fff;background:{primary};box-shadow:0 8px 24px rgba(0,0,0,.3)}}
 .mark span{{font:700 30px/1 Inter,sans-serif;color:#fff;background:rgba(10,8,24,.62);padding:14px 22px;border-radius:999px}}
 .end{{position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,8,24,.55),rgba(10,8,24,.88));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;text-align:center}}
 .end .lg{{width:230px;height:230px;border-radius:50%;object-fit:cover;background:#fff;border:8px solid #fff;box-shadow:0 20px 60px rgba(0,0,0,.4)}}
@@ -81,6 +83,11 @@ def _overlays(spec, tmp):
 .cov{{position:absolute;left:60px;right:60px;bottom:330px;text-align:left}}
 .cov span{{display:inline;font:800 108px/1.08 'Bricolage Grotesque',Inter,sans-serif;color:#fff;background:{primary};box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:8px 26px;border-radius:22px;letter-spacing:-.02em}}
 .covshade{{position:absolute;left:0;right:0;bottom:0;height:900px;background:linear-gradient(180deg,rgba(0,0,0,0),rgba(0,0,0,.55))}}
+.band .covshade{{display:none}}
+.band .cov{{left:0;right:0;bottom:240px;padding:46px 60px;background:{primary}}}
+.band .cov span{{background:none;padding:0;font-size:116px;line-height:1.02}}
+.outline .cov{{text-align:center}}
+.outline .cov span{{background:none;padding:0;font-size:124px;line-height:1.02;-webkit-text-stroke:14px rgba(0,0,0,.9);paint-order:stroke fill;text-shadow:0 10px 30px rgba(0,0,0,.5)}}
 .covlogo{{position:absolute;left:60px;top:300px;width:110px;height:110px;border-radius:50%;object-fit:cover;background:#fff;border:5px solid #fff;box-shadow:0 10px 30px rgba(0,0,0,.35)}}</style></head>
 <body><div id="s" class="{'talk' if talk else ''}">{body}</div></body></html>"""
     mark = ""
@@ -88,7 +95,7 @@ def _overlays(spec, tmp):
         mark = '<div class="mark">' + logo_img("") + '<span>Made with AI</span></div>'
     pieces = [("hook", f'<div class="hook"><span>{hook}</span></div>' if hook else ""), ("mark", mark),
               ("end", f'<div class="end">{logo_img("lg")}<div class="bn">{brand}</div><div class="ct">{cta}</div>' + (f'<div class="st">{site}</div>' if site else "") + "</div>"),
-              ("cover", '<div class="covshade"></div>' + logo_img("covlogo") + (f'<div class="cov"><span>{hook}</span></div>' if hook else ""))]
+              ("cover", f'<div class="{html.escape(spec.get("cover_style") or "block")}" style="position:absolute;inset:0"><div class="covshade"></div>' + logo_img("covlogo") + (f'<div class="cov"><span>{hook}</span></div>' if hook else "") + "</div>")]
     caps = _chunks(spec.get("words"))
     for i, ch in enumerate(caps):
         pieces.append((f"cap{i}", f'<div class="cap">{html.escape(ch["text"])}</div>'))
@@ -126,7 +133,8 @@ def render_clip(src, spec, out_mp4, out_cover, music_file=None, log=print):
               f"[a{tag}]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,eq=brightness=-0.12[bg{tag}];"
               f"[b{tag}]scale={W}:-2[fg{tag}];[bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{extra}[{tag}]")
     # the last frame is held for the end card
-    vf = pic("base", f",tpad=stop_mode=clone:stop_duration={END}")
+    zoom = f",scale=w='trunc({W}*(1+0.07*t/{dur:.2f})/2)*2':h=-2:eval=frame,crop={W}:{H}" if talk else ""
+    vf = pic("base", f"{zoom},tpad=stop_mode=clone:stop_duration={END}")
     # inputs: 0 clip, 1 hook, 2 mark, 3 end card, 4 music, 5.. captions
     vf += f";[base][1:v]overlay=0:0:enable='lt(t,2.8)'[v1];[v1][2:v]overlay=0:0:enable='lt(t,{dur:.2f})'[v2]"
     last = "v2"
